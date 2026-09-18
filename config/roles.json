@@ -1,0 +1,519 @@
+{
+  "role_config_version": "1.0.0",
+  "roles": [
+    {
+      "id": "diva",
+      "name": "Diva",
+      "alignment": "MAFIA",
+      "team": "GROUP_MAFIA",
+      "category": "MAFIA",
+      "unique": true,
+      "active_powers": ["inspect_true_role"]
+    },
+    {
+      "id": "godfather",
+      "name": "Godfather",
+      "alignment": "MAFIA",
+      "team": "GROUP_MAFIA",
+      "category": "MAFIA",
+      "unique": true,
+      "active_powers": []
+    },
+    {
+      "id": "cat",
+      "name": "Cat",
+      "alignment": "MAFIA",
+      "team": "GROUP_MAFIA",
+      "category": "MAFIA",
+      "unique": true,
+      "active_powers": ["mute"]
+    },
+    {
+      "id": "suicide_bomber",
+      "name": "Suicide Bomber",
+      "alignment": "MAFIA",
+      "team": "GROUP_MAFIA",
+      "category": "MAFIA",
+      "unique": true,
+      "active_powers": ["suicide_bomber"]
+    },
+    {
+      "id": "brainwasher",
+      "name": "Brainwasher",
+      "alignment": "MAFIA",
+      "team": "GROUP_MAFIA",
+      "category": "MAFIA",
+      "unique": true,
+      "active_powers": ["brainwash"]
+    },
+    {
+      "id": "corruptor",
+      "name": "Corruptor",
+      "alignment": "MAFIA",
+      "team": "GROUP_MAFIA",
+      "category": "MAFIA",
+      "unique": true,
+      "active_powers": ["corrupt"]
+    },
+    {
+      "id": "framer",
+      "name": "Framer",
+      "alignment": "MAFIA",
+      "team": "GROUP_MAFIA",
+      "category": "MAFIA",
+      "unique": true,
+      "active_powers": ["frame"]
+    },
+    {
+      "id": "librarian",
+      "name": "Librarian",
+      "alignment": "MAFIA",
+      "team": "GROUP_MAFIA",
+      "category": "MAFIA",
+      "unique": true,
+      "active_powers": ["silence_day"]
+    },
+    {
+      "id": "shapeshifter",
+      "name": "Shapeshifter",
+      "alignment": "MAFIA",
+      "team": "GROUP_MAFIA",
+      "category": "MAFIA",
+      "unique": true,
+      "active_powers": ["copy_dead_group_mafia"]
+    },
+    {
+      "id": "dark_templar",
+      "name": "Dark Templar",
+      "alignment": "MAFIA",
+      "team": "GROUP_MAFIA",
+      "category": "MAFIA",
+      "unique": true,
+      "active_powers": []
+    },
+    {
+      "id": "don",
+      "name": "Don",
+      "alignment": "MAFIA",
+      "team": "GROUP_MAFIA",
+      "category": "MAFIA",
+      "unique": true,
+      "active_powers": []
+    },
+    {
+      "id": "imposter",
+      "name": "Imposter",
+      "alignment": "MAFIA",
+      "team": "GROUP_MAFIA",
+      "category": "MAFIA",
+      "unique": true,
+      "active_powers": ["fake_role_reveal"]
+    },
+    {
+      "id": "converter",
+      "name": "Converter",
+      "alignment": "MAFIA",
+      "team": "GROUP_MAFIA",
+      "category": "MAFIA",
+      "unique": true,
+      "active_powers": []
+    },
+
+    {
+      "id": "joker_hunter",
+      "name": "Joker Hunter",
+      "alignment": "MAFIA",
+      "team": "MAFIA_OUTSIDER",
+      "category": "MAFIA_OUTSIDER",
+      "unique": true,
+      "active_powers": ["kill_joker"]
+    },
+    {
+      "id": "assassin",
+      "name": "Assassin",
+      "alignment": "MAFIA",
+      "team": "MAFIA_OUTSIDER",
+      "category": "MAFIA_OUTSIDER",
+      "unique": true,
+      "active_powers": []
+    },
+
+    {
+      "id": "normal_villager",
+      "name": "Normal Villager",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": false,
+      "active_powers": []
+    },
+    {
+      "id": "king",
+      "name": "King",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": ["king_elimination"],
+      "passive_powers": ["king_night_immunity_rules"]
+    },
+    {
+      "id": "cop",
+      "name": "Cop",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": ["check_alignment"]
+    },
+    {
+      "id": "doctor",
+      "name": "Doctor",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": ["protect"]
+    },
+    {
+      "id": "jack",
+      "name": "Jack",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": ["jack_kill", "check_alignment", "save"]
+    },
+    {
+      "id": "sergeant",
+      "name": "Sergeant",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": ["sergeant_kill"]
+    },
+    {
+      "id": "bodyguard",
+      "name": "Bodyguard",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": ["bodyguard_protect"]
+    },
+    {
+      "id": "speaker",
+      "name": "Speaker",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": ["dead_role_request"],
+      "passive_powers": ["morning_announcement"]
+    },
+    {
+      "id": "witch",
+      "name": "Witch",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": ["resurrect"]
+    },
+    {
+      "id": "doppelganger",
+      "name": "Doppelgänger",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": ["copy_dead_villager"]
+    },
+    {
+      "id": "lamb",
+      "name": "Lamb",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": ["reveal_role"]
+    },
+    {
+      "id": "shogun",
+      "name": "Shogun",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": []
+    },
+    {
+      "id": "granny",
+      "name": "Granny",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": [],
+      "passive_powers": ["night_kill_retaliation"]
+    },
+    {
+      "id": "alcoholic",
+      "name": "Alcoholic",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": ["role_block"]
+    },
+    {
+      "id": "secret_service",
+      "name": "Secret Service",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": ["protect"]
+    },
+    {
+      "id": "commuter",
+      "name": "Commuter",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": ["self_night_immunity"]
+    },
+    {
+      "id": "survivor",
+      "name": "Survivor",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": ["replace_final_vote_slot"]
+    },
+    {
+      "id": "undertaker",
+      "name": "Undertaker",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": [],
+      "passive_powers": ["delayed_resurrection"]
+    },
+    {
+      "id": "hypnotist",
+      "name": "Hypnotist",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": ["force_role_reveal"]
+    },
+    {
+      "id": "joker",
+      "name": "Joker",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": [],
+      "passive_powers": ["joker_night_immunity"]
+    },
+    {
+      "id": "rogue",
+      "name": "Rogue",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": []
+    },
+    {
+      "id": "bus_driver",
+      "name": "Bus Driver",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": ["redirect"]
+    },
+    {
+      "id": "thief",
+      "name": "Thief",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": ["steal_power"]
+    },
+    {
+      "id": "parasite",
+      "name": "Parasite",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": ["control_power"]
+    },
+    {
+      "id": "arms_dealer",
+      "name": "Arms Dealer",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": ["give_gun"]
+    },
+    {
+      "id": "lucky_guard",
+      "name": "LuckyGuard",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": ["lucky_protect"]
+    },
+    {
+      "id": "armorer",
+      "name": "Armorer",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": ["save_once"]
+    },
+    {
+      "id": "pollster",
+      "name": "Pollster",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": ["restrict_day_candidates"]
+    },
+    {
+      "id": "coroner",
+      "name": "Coroner",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": ["inspect_dead_role"]
+    },
+    {
+      "id": "lawyer",
+      "name": "Lawyer",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": ["protect_from_voteout"]
+    },
+    {
+      "id": "crusader",
+      "name": "Crusader",
+      "alignment": "VILLAGER",
+      "team": "VILLAGER",
+      "category": "VILLAGER",
+      "unique": true,
+      "active_powers": ["crusader_kill"]
+    },
+
+    {
+      "id": "thorne",
+      "name": "Thorne",
+      "alignment": "NEUTRAL",
+      "team": "NEUTRAL",
+      "category": "NEUTRAL",
+      "unique": true,
+      "active_powers": ["copy_target_role"]
+    },
+    {
+      "id": "jester",
+      "name": "Jester",
+      "alignment": "NEUTRAL",
+      "team": "NEUTRAL",
+      "category": "NEUTRAL",
+      "unique": true,
+      "active_powers": []
+    },
+    {
+      "id": "boom",
+      "name": "BOOM",
+      "alignment": "NEUTRAL",
+      "team": "NEUTRAL",
+      "category": "NEUTRAL",
+      "unique": false,
+      "active_powers": [],
+      "passive_powers": ["adjacent_death_trigger"]
+    }
+  ],
+  "modes": {
+    "normal": {
+      "villager_roles": [
+        "normal_villager",
+        "king",
+        "cop",
+        "doctor",
+        "sergeant",
+        "bodyguard",
+        "secret_service",
+        "commuter",
+        "survivor",
+        "granny",
+        "joker",
+        "arms_dealer"
+      ],
+      "mafia_roles": [
+        "diva",
+        "godfather",
+        "cat",
+        "assassin",
+        "framer",
+        "don"
+      ],
+      "neutral_roles": [
+        "jester",
+        "boom"
+      ]
+    },
+    "extended": {
+      "all_roles": true
+    },
+    "turbo": {
+      "villager_roles": [
+        "normal_villager",
+        "king",
+        "cop",
+        "jack",
+        "sergeant",
+        "bodyguard",
+        "lucky_guard",
+        "granny",
+        "crusader",
+        "arms_dealer",
+        "survivor"
+      ],
+      "mafia_roles": [
+        "godfather",
+        "cat",
+        "suicide_bomber",
+        "corruptor",
+        "assassin",
+        "joker_hunter",
+        "converter",
+        "don",
+        "framer"
+      ],
+      "neutral_roles": [
+        "boom",
+        "jester",
+        "thorne"
+      ]
+    }
+  }
+}

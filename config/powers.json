@@ -1,0 +1,176 @@
+{
+  "power_config_version": "1.0.0",
+  "powers": {
+    "inspect_true_role": {
+      "name": "Inspect True Role",
+      "usage": "REPEATABLE"
+    },
+    "mute": {
+      "name": "Mute",
+      "usage": "REPEATABLE"
+    },
+    "suicide_bomber": {
+      "name": "Suicide Bomber",
+      "usage": "ONCE"
+    },
+    "brainwash": {
+      "name": "Brainwash",
+      "usage": "ONCE"
+    },
+    "corrupt": {
+      "name": "Corrupt",
+      "usage": "ONCE"
+    },
+    "frame": {
+      "name": "Frame",
+      "usage": "REPEATABLE"
+    },
+    "silence_day": {
+      "name": "Silence Day",
+      "usage": "ONCE"
+    },
+    "copy_dead_group_mafia": {
+      "name": "Copy Dead Group Mafia",
+      "usage": "ONCE"
+    },
+    "fake_role_reveal": {
+      "name": "Fake Role Reveal",
+      "usage": "REPEATABLE"
+    },
+    "kill_joker": {
+      "name": "Kill Joker",
+      "usage": "REPEATABLE"
+    },
+    "king_elimination": {
+      "name": "King Elimination",
+      "usage": "REPEATABLE"
+    },
+    "check_alignment": {
+      "name": "Check Alignment",
+      "usage": "REPEATABLE"
+    },
+    "protect": {
+      "name": "Protect",
+      "usage": "REPEATABLE"
+    },
+    "jack_kill": {
+      "name": "Jack Kill",
+      "usage": "ONCE"
+    },
+    "save": {
+      "name": "Save",
+      "usage": "ONCE"
+    },
+    "sergeant_kill": {
+      "name": "Sergeant Kill",
+      "usage": "REPEATABLE"
+    },
+    "bodyguard_protect": {
+      "name": "Bodyguard Protect",
+      "usage": "REPEATABLE"
+    },
+    "dead_role_request": {
+      "name": "Dead Role Request",
+      "usage": "LIMITED",
+      "max_uses": 2
+    },
+    "morning_announcement": {
+      "name": "Morning Announcement",
+      "usage": "PASSIVE"
+    },
+    "resurrect": {
+      "name": "Resurrect",
+      "usage": "ONCE"
+    },
+    "copy_dead_villager": {
+      "name": "Copy Dead Villager",
+      "usage": "ONCE"
+    },
+    "reveal_role": {
+      "name": "Reveal Role",
+      "usage": "REPEATABLE"
+    },
+    "night_kill_retaliation": {
+      "name": "Night Kill Retaliation",
+      "usage": "PASSIVE"
+    },
+    "role_block": {
+      "name": "Role Block",
+      "usage": "REPEATABLE"
+    },
+    "self_night_immunity": {
+      "name": "Self Night Immunity",
+      "usage": "LIMITED",
+      "max_uses": 3
+    },
+    "replace_final_vote_slot": {
+      "name": "Replace Final Vote Slot",
+      "usage": "PASSIVE"
+    },
+    "delayed_resurrection": {
+      "name": "Delayed Resurrection",
+      "usage": "LIMITED",
+      "max_uses": 1
+    },
+    "force_role_reveal": {
+      "name": "Force Role Reveal",
+      "usage": "ONCE"
+    },
+    "joker_night_immunity": {
+      "name": "Joker Night Immunity",
+      "usage": "PASSIVE"
+    },
+    "redirect": {
+      "name": "Redirect",
+      "usage": "REPEATABLE"
+    },
+    "steal_power": {
+      "name": "Steal Power",
+      "usage": "REPEATABLE"
+    },
+    "control_power": {
+      "name": "Control Power",
+      "usage": "REPEATABLE"
+    },
+    "give_gun": {
+      "name": "Give Gun",
+      "usage": "REPEATABLE"
+    },
+    "lucky_protect": {
+      "name": "Lucky Protect",
+      "usage": "REPEATABLE"
+    },
+    "save_once": {
+      "name": "Save Once",
+      "usage": "REPEATABLE"
+    },
+    "restrict_day_candidates": {
+      "name": "Restrict Day Candidates",
+      "usage": "ONCE"
+    },
+    "inspect_dead_role": {
+      "name": "Inspect Dead Role",
+      "usage": "REPEATABLE"
+    },
+    "protect_from_voteout": {
+      "name": "Protect From Voteout",
+      "usage": "REPEATABLE"
+    },
+    "crusader_kill": {
+      "name": "Crusader Kill",
+      "usage": "ONCE"
+    },
+    "copy_target_role": {
+      "name": "Copy Target Role",
+      "usage": "ONCE"
+    },
+    "adjacent_death_trigger": {
+      "name": "Adjacent Death Trigger",
+      "usage": "PASSIVE"
+    },
+    "king_night_immunity_rules": {
+      "name": "King Night Immunity Rules",
+      "usage": "PASSIVE"
+    }
+  }
+}

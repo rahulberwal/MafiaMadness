@@ -1,0 +1,110 @@
+{
+  "ruleset_version": "1.0.0",
+
+  "player_limits": {
+    "hard_max_players": 40,
+    "standard_core_max_players": 34
+  },
+
+  "starting_requirements": {
+    "minimum_mafia": 2,
+    "minimum_villagers": 6
+  },
+
+  "starting_configurations": [
+    {
+      "mafia": 2,
+      "villagers": 6
+    },
+    {
+      "mafia": 3,
+      "villagers": 9
+    },
+    {
+      "mafia": 4,
+      "villagers": 9
+    },
+    {
+      "mafia": 4,
+      "villagers": 10
+    },
+    {
+      "mafia": 5,
+      "villagers": 10
+    },
+    {
+      "mafia": 5,
+      "villagers": 11
+    },
+    {
+      "mafia": 6,
+      "villagers": 11
+    },
+    {
+      "mafia": 6,
+      "villagers": 12
+    },
+    {
+      "mafia": 7,
+      "villagers": 13
+    },
+    {
+      "mafia": 7,
+      "villagers": 14
+    },
+    {
+      "mafia": 8,
+      "villagers": 15
+    },
+    {
+      "mafia": 8,
+      "villagers": 16
+    },
+    {
+      "mafia": 9,
+      "villagers": 17
+    },
+    {
+      "mafia": 10,
+      "villagers": 19
+    },
+    {
+      "mafia": 11,
+      "villagers": 21
+    },
+    {
+      "mafia": 12,
+      "villagers": 22
+    }
+  ],
+
+  "effective_mafia": {
+    "normal_mafia_value": 1,
+    "don_value": 2
+  },
+
+  "victory": {
+    "mafia_ratio_villagers_per_effective_mafia": 3,
+    "large_game_check_threshold": 10,
+    "small_game_check_threshold": 7,
+    "small_game_starting_core_threshold": 13
+  },
+
+  "round_rules": {
+    "round_zero_powers_enabled": false,
+    "round_zero_has_voteout": true,
+    "new_players_after_round_zero_require_replacement": true,
+    "player_leave_is_not_death": true
+  },
+
+  "connection": {
+    "reconnection_window_minutes": 5,
+    "disconnect_causes_death": false
+  },
+
+  "day_voting": {
+    "normal_top_group_size": 2,
+    "allow_self_vote": true,
+    "allow_multiple_votes": true
+  }
+}

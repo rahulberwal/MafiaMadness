@@ -1,0 +1,45 @@
+from enum import Enum
+
+
+class Phase(str, Enum):
+    DAY = "DAY"
+    NIGHT = "NIGHT"
+    MORNING = "MORNING"
+
+
+class Alignment(str, Enum):
+    VILLAGER = "VILLAGER"
+    MAFIA = "MAFIA"
+    NEUTRAL = "NEUTRAL"
+
+
+class Team(str, Enum):
+    VILLAGER = "VILLAGER"
+    GROUP_MAFIA = "GROUP_MAFIA"
+    MAFIA_OUTSIDER = "MAFIA_OUTSIDER"
+    NEUTRAL = "NEUTRAL"
+    NONE = "NONE"
+
+
+class ActionKind(str, Enum):
+    NIGHT_POWER = "NIGHT_POWER"
+    GROUP_MAFIA_KILL = "GROUP_MAFIA_KILL"
+    DAY_VOTE = "DAY_VOTE"
+    KING_ELIMINATION = "KING_ELIMINATION"
+    SUICIDE_BOMBER = "SUICIDE_BOMBER"
+
+
+class DeathCause(str, Enum):
+    NIGHT_KILL = "NIGHT_KILL"
+    DAY_VOTE = "DAY_VOTE"
+    KING_ELIMINATION = "KING_ELIMINATION"
+    SUICIDE_BOMBER = "SUICIDE_BOMBER"
+    DEATH_TRIGGER = "DEATH_TRIGGER"
+    AUTOMATIC = "AUTOMATIC"
+
+
+class ResolutionOutcome(str, Enum):
+    SUCCESS = "SUCCESS"
+    NO_EFFECT = "NO_EFFECT"
+    BLOCKED = "BLOCKED"
+    INVALID = "INVALID"
