@@ -36,6 +36,7 @@ class ValidationPlayer:
     player_id: str
     alive: bool
     in_game: bool
+    connection_state: str
     current_role: str | None
     powers: dict[str, dict[str, Any]]
 
@@ -107,6 +108,12 @@ def _validate_actor(
         return _invalid(
             intent,
             "Actor is no longer in the game.",
+        )
+
+    if actor.connection_state == "DISCONNECTED":
+        return _invalid(
+            intent,
+            "Disconnected players cannot submit actions.",
         )
 
     if not actor.alive:

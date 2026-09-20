@@ -9,6 +9,7 @@ from app.models import (
     Game,
     GamePlayer,
     PlayerSession,
+    GodSession,
     GameEvent,
     GameAction,
     GameVote,
