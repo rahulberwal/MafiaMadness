@@ -42,3 +42,11 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+.aider*
+
+# Simulation generated output
+backend/simulation/logs/
+backend/simulation/logs.zip
+
+# Generated documentation extract
+docs/devdoc_extract.txt

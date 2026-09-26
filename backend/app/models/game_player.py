@@ -117,7 +117,23 @@ class GamePlayer(Base):
         nullable=True,
     )
 
+    action_history: Mapped[list | None] = mapped_column(
+        JSON,
+        nullable=True,
+    )
+
     death_info: Mapped[dict | None] = mapped_column(
+        JSON,
+        nullable=True,
+    )
+
+    participant_type: Mapped[str] = mapped_column(
+        String(32),
+        default="PLAYER",
+        nullable=False,
+    )
+
+    player_metadata: Mapped[dict | None] = mapped_column(
         JSON,
         nullable=True,
     )

@@ -11,6 +11,9 @@ from app.engine.game_state import (
 )
 from app.services.game_persistence import GamePersistence
 from app.models.game_player import GamePlayer
+from app.models.vote import GameVote
+from app.models.mafia_vote import MafiaVote
+from app.models.action import GameAction, ActionStatus
 
 
 class PlayerLifecycleServiceError(Exception):
@@ -102,6 +105,41 @@ class PlayerLifecycleService:
         persisted_player.in_game = False
         persisted_player.alive = False
         persisted_player.left_at = left_at
+
+        # Remove the player from any in-memory voting candidates as well.
+        vote_state = state.day_vote_state
+        vote_state.top_group_ids = tuple(pid for pid in vote_state.top_group_ids if pid != player_id)
+        vote_state.final_candidate_ids = tuple(pid for pid in vote_state.final_candidate_ids if pid != player_id)
+        vote_state.tie_break_candidate_ids = tuple(pid for pid in vote_state.tie_break_candidate_ids if pid != player_id)
+        if vote_state.survivor_id == player_id:
+            vote_state.survivor_id = None
+
+        # Remove the player from all currently pending votes/actions without
+        # deleting historical records. Their already-submitted choices must
+        # not be able to affect a later resolution after God removes them.
+        current_round = state.phase_state.round_number
+        self.session.query(GameVote).filter(
+            GameVote.game_id == state.game_id,
+            GameVote.round_number == current_round,
+            (GameVote.voter_id == player_id) | (GameVote.target_id == player_id),
+        ).delete(synchronize_session=False)
+        self.session.query(MafiaVote).filter(
+            MafiaVote.game_id == state.game_id,
+            MafiaVote.round_number == current_round,
+            (MafiaVote.voter_id == player_id) | (MafiaVote.target_id == player_id),
+        ).delete(synchronize_session=False)
+
+        pending_actions = self.session.query(GameAction).filter(
+            GameAction.game_id == state.game_id,
+            GameAction.actor_id == player_id,
+            GameAction.status.in_((ActionStatus.SUBMITTED, ActionStatus.LOCKED)),
+        ).all()
+        for action in pending_actions:
+            action.status = ActionStatus.INVALID
+            action.result = {
+                "outcome": "INVALID",
+                "message": "Action cancelled because the player was removed by the God.",
+            }
 
         self.persistence.record_player_left(
             state=state,

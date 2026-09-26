@@ -83,6 +83,7 @@ def _start_server():
         host="127.0.0.1",
         port=0,
         log_level="error",
+        lifespan="off",
     )
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, daemon=True)

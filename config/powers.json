@@ -39,7 +39,7 @@
     },
     "kill_joker": {
       "name": "Kill Joker",
-      "usage": "REPEATABLE"
+      "usage": "ONCE"
     },
     "king_elimination": {
       "name": "King Elimination",
@@ -105,7 +105,7 @@
     },
     "replace_final_vote_slot": {
       "name": "Replace Final Vote Slot",
-      "usage": "PASSIVE"
+      "usage": "ONCE"
     },
     "delayed_resurrection": {
       "name": "Delayed Resurrection",
@@ -171,6 +171,18 @@
     "king_night_immunity_rules": {
       "name": "King Night Immunity Rules",
       "usage": "PASSIVE"
+    },
+    "gun_kill": {
+      "name": "Gun Kill",
+      "usage": "ONCE"
+    },
+    "assassin_kill": {
+      "name": "Assassin Kill",
+      "usage": "REPEATABLE"
+    },
+    "check_joker": {
+      "name": "Check Joker",
+      "usage": "REPEATABLE"
     }
   }
 }

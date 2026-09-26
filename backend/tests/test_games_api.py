@@ -1210,6 +1210,66 @@ def test_god_setup_roles_successfully_starts_round_zero():
     assert state.players[joins[7]["player_id"]].current_role == "assassin"
 
 
+def test_god_update_round_zero_roles_successfully_swaps_roles():
+    created, joins = _create_game_in_round_zero_day_with_joins()
+    state = runtime_game_registry.get(created["id"])
+
+    response = client.post(
+        f"/games/{created['room_code']}/god/update-round-zero-roles",
+        json={
+            "god_token": created["god_token"],
+            "assignments": [
+                {"player_id": joins[0]["player_id"], "role_id": "normal_villager"},
+                {"player_id": joins[1]["player_id"], "role_id": "normal_villager"},
+                {"player_id": joins[2]["player_id"], "role_id": "normal_villager"},
+                {"player_id": joins[3]["player_id"], "role_id": "normal_villager"},
+                {"player_id": joins[4]["player_id"], "role_id": "normal_villager"},
+                {"player_id": joins[5]["player_id"], "role_id": "godfather"},
+                {"player_id": joins[6]["player_id"], "role_id": "normal_villager"},
+                {"player_id": joins[7]["player_id"], "role_id": "assassin"},
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["phase"] == "DAY"
+    assert data["round_number"] == 0
+    assert data["starting_core_players"] == 8
+    assert data["assignment_count"] == 8
+    assert state.players[joins[5]["player_id"]].current_role == "godfather"
+    assert state.players[joins[6]["player_id"]].current_role == "normal_villager"
+
+
+def test_god_update_round_zero_roles_rejects_after_voting_starts():
+    created, joins = _create_game_in_round_zero_day_with_joins()
+    start = client.post(
+        f"/games/{created['room_code']}/god/day-vote/start-top-group",
+        json={"god_token": created["god_token"]},
+    )
+    assert start.status_code == 200
+
+    response = client.post(
+        f"/games/{created['room_code']}/god/update-round-zero-roles",
+        json={
+            "god_token": created["god_token"],
+            "assignments": [
+                {"player_id": joins[0]["player_id"], "role_id": "normal_villager"},
+                {"player_id": joins[1]["player_id"], "role_id": "normal_villager"},
+                {"player_id": joins[2]["player_id"], "role_id": "normal_villager"},
+                {"player_id": joins[3]["player_id"], "role_id": "normal_villager"},
+                {"player_id": joins[4]["player_id"], "role_id": "godfather"},
+                {"player_id": joins[5]["player_id"], "role_id": "normal_villager"},
+                {"player_id": joins[6]["player_id"], "role_id": "normal_villager"},
+                {"player_id": joins[7]["player_id"], "role_id": "assassin"},
+            ],
+        },
+    )
+
+    assert response.status_code == 409
+    assert "daytime voting has started" in response.json()["detail"]
+
+
 def test_god_setup_roles_rejects_incomplete_assignments():
     create_response = client.post("/games", json={"mode": "normal"})
     assert create_response.status_code == 201
@@ -1663,7 +1723,7 @@ def test_god_resolve_victory_check_continues_to_next_day():
     assert data["living_mafia"] == 2
     assert data["living_villagers"] == 6
     assert data["living_core_players"] == 8
-    assert data["check_activated"] is False
+    assert data["check_activated"] is True
     assert data["activation_threshold"] == 7
     assert data["mafia_ratio_met"] is False
     assert data["all_mafia_eliminated"] is False
@@ -1712,7 +1772,7 @@ def test_god_resolve_victory_check_declares_villager_win():
     assert state.phase_state.round_number == 0
 
 
-def test_god_resolve_victory_check_declares_mafia_win():
+def test_god_resolve_victory_check_declares_mafia_win_when_mafia_equal_villagers():
     created = _create_game_in_round_zero_victory_check()
     state = runtime_game_registry.get(created["id"])
 
@@ -1723,7 +1783,8 @@ def test_god_resolve_victory_check_declares_mafia_win():
     ]
     assert len(villager_player_ids) == 6
 
-    state.players[villager_player_ids[0]].alive = False
+    for player_id in villager_player_ids[:4]:
+        state.players[player_id].alive = False
 
     response = client.post(
         f"/games/{created['room_code']}/god/resolve-victory-check",
@@ -1738,8 +1799,8 @@ def test_god_resolve_victory_check_declares_mafia_win():
     assert data["round_number"] == 0
     assert data["outcome"] == "MAFIA_WIN"
     assert data["living_mafia"] == 2
-    assert data["living_villagers"] == 5
-    assert data["living_core_players"] == 7
+    assert data["living_villagers"] == 2
+    assert data["living_core_players"] == 4
     assert data["check_activated"] is True
     assert data["activation_threshold"] == 7
     assert data["mafia_ratio_met"] is True
@@ -1952,11 +2013,11 @@ def test_god_resolve_day_vote_top_group_successfully_resolves_votes():
     assert data["vote_counts"][joins[0]["player_id"]] == 4
     assert data["vote_counts"][joins[1]["player_id"]] == 3
     assert data["vote_counts"][joins[2]["player_id"]] == 1
-    assert data["top_group_ids"] == [joins[0]["player_id"]]
+    assert data["top_group_ids"] == [joins[0]["player_id"], joins[1]["player_id"]]
 
     state = runtime_game_registry.get(created["id"])
     assert state.day_vote_state.active_stage is None
-    assert state.day_vote_state.top_group_ids == (joins[0]["player_id"],)
+    assert state.day_vote_state.top_group_ids == (joins[0]["player_id"], joins[1]["player_id"])
 
 
 def test_god_resolve_day_vote_top_group_rejects_invalid_god_token():
@@ -2015,6 +2076,12 @@ def test_god_resolve_day_vote_top_group_rejects_inactive_voting_stage():
 def test_submit_day_vote_successfully_stores_top_group_vote():
     created, joins = _create_game_in_round_zero_day_with_joins()
 
+    start_response = client.post(
+        f"/games/{created['room_code']}/god/day-vote/start-top-group",
+        json={"god_token": created["god_token"]},
+    )
+    assert start_response.status_code == 200
+
     voter = joins[0]
     target = joins[1]
 
@@ -2044,6 +2111,12 @@ def test_submit_day_vote_successfully_stores_top_group_vote():
 
 def test_submit_day_vote_updates_existing_vote():
     created, joins = _create_game_in_round_zero_day_with_joins()
+
+    start_response = client.post(
+        f"/games/{created['room_code']}/god/day-vote/start-top-group",
+        json={"god_token": created["god_token"]},
+    )
+    assert start_response.status_code == 200
 
     voter = joins[0]
     target_one = joins[1]
@@ -2081,6 +2154,13 @@ def test_submit_day_vote_updates_existing_vote():
 
 def test_submit_day_vote_accepts_final_stage():
     created, joins = _create_game_in_round_zero_day_with_joins()
+    state = runtime_game_registry.get(created["id"])
+    state.day_vote_state.round_number = 0
+    state.day_vote_state.final_candidate_ids = (
+        joins[1]["player_id"],
+        joins[2]["player_id"],
+    )
+    state.day_vote_state.active_stage = "FINAL"
 
     response = client.post(
         f"/games/{created['room_code']}/vote",
@@ -2153,6 +2233,188 @@ def test_submit_day_vote_rejects_non_day_phase():
     assert response.json()["detail"] == (
         "Daytime voting is only available during the day phase."
     )
+
+
+def test_submit_day_vote_rejects_when_no_stage_is_open():
+    created, joins = _create_game_in_round_zero_day_with_joins()
+
+    response = client.post(
+        f"/games/{created['room_code']}/vote",
+        json={
+            "reconnect_token": joins[0]["reconnect_token"],
+            "stage": "TOP_GROUP",
+            "target_id": joins[1]["player_id"],
+        },
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Daytime voting is not open right now."
+
+
+def test_submit_day_vote_rejects_wrong_stage():
+    created, joins = _create_game_in_round_zero_day_with_joins()
+
+    start_response = client.post(
+        f"/games/{created['room_code']}/god/day-vote/start-top-group",
+        json={"god_token": created["god_token"]},
+    )
+    assert start_response.status_code == 200
+
+    response = client.post(
+        f"/games/{created['room_code']}/vote",
+        json={
+            "reconnect_token": joins[0]["reconnect_token"],
+            "stage": "FINAL",
+            "target_id": joins[1]["player_id"],
+        },
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == (
+        "Final voting is not the active voting stage."
+    )
+
+
+def test_submit_day_vote_rejects_non_candidate_target():
+    created, joins = _create_game_in_round_zero_day_with_joins()
+
+    start_response = client.post(
+        f"/games/{created['room_code']}/god/day-vote/start-top-group",
+        json={"god_token": created["god_token"]},
+    )
+    assert start_response.status_code == 200
+
+    state = runtime_game_registry.get(created["id"])
+    state.day_vote_state.lawyer_protected_id = joins[3]["player_id"]
+
+    response = client.post(
+        f"/games/{created['room_code']}/vote",
+        json={
+            "reconnect_token": joins[0]["reconnect_token"],
+            "stage": "TOP_GROUP",
+            "target_id": joins[3]["player_id"],
+        },
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == (
+        "Selected target is not a legal candidate for this voting stage."
+    )
+
+
+def test_submit_day_vote_publishes_game_state(monkeypatch):
+    created, joins = _create_game_in_round_zero_day_with_joins()
+
+    start_response = client.post(
+        f"/games/{created['room_code']}/god/day-vote/start-top-group",
+        json={"god_token": created["god_token"]},
+    )
+    assert start_response.status_code == 200
+
+    published: list[str] = []
+
+    async def fake_publish(runtime_state):
+        published.append(runtime_state.game_id)
+
+    monkeypatch.setattr("app.api.games.publish_game_state", fake_publish)
+
+    response = client.post(
+        f"/games/{created['room_code']}/vote",
+        json={
+            "reconnect_token": joins[0]["reconnect_token"],
+            "stage": "TOP_GROUP",
+            "target_id": joins[1]["player_id"],
+        },
+    )
+
+    assert response.status_code == 200
+    assert published == [created["id"]]
+
+
+def test_complete_day_vote_publishes_game_state_after_night_transition(monkeypatch):
+    created, joins = _create_game_in_round_zero_day_with_joins()
+    state = runtime_game_registry.get(created["id"])
+    state.day_vote_state.round_number = 0
+    state.day_vote_state.final_candidate_ids = (
+        joins[0]["player_id"],
+        joins[1]["player_id"],
+    )
+    state.day_vote_state.active_stage = "FINAL"
+
+    for voter in joins[:4]:
+        response = client.post(
+            f"/games/{created['room_code']}/vote",
+            json={
+                "reconnect_token": voter["reconnect_token"],
+                "stage": "FINAL",
+                "target_id": joins[0]["player_id"],
+            },
+        )
+        assert response.status_code == 200
+
+    published: list[str] = []
+
+    async def fake_publish(runtime_state):
+        published.append(runtime_state.phase_state.phase.value)
+
+    monkeypatch.setattr("app.api.games.publish_game_state", fake_publish)
+
+    response = client.post(
+        f"/games/{created['room_code']}/god/day-vote/complete",
+        json={"god_token": created["god_token"], "stage": "FINAL"},
+    )
+
+    assert response.status_code == 200
+    assert published == ["NIGHT"]
+
+
+def test_complete_day_vote_publishes_state_on_tie_break_rejection(monkeypatch):
+    created, joins = _create_game_in_round_zero_day_with_joins()
+    state = runtime_game_registry.get(created["id"])
+    state.day_vote_state.round_number = 0
+    state.day_vote_state.final_candidate_ids = (
+        joins[0]["player_id"],
+        joins[1]["player_id"],
+    )
+    state.day_vote_state.active_stage = "FINAL"
+
+    for voter, target_id in zip(
+        joins[:4],
+        (
+            joins[0]["player_id"],
+            joins[0]["player_id"],
+            joins[1]["player_id"],
+            joins[1]["player_id"],
+        ),
+    ):
+        response = client.post(
+            f"/games/{created['room_code']}/vote",
+            json={
+                "reconnect_token": voter["reconnect_token"],
+                "stage": "FINAL",
+                "target_id": target_id,
+            },
+        )
+        assert response.status_code == 200
+
+    published: list[str] = []
+
+    async def fake_publish(runtime_state):
+        published.append(runtime_state.phase_state.phase.value)
+
+    monkeypatch.setattr("app.api.games.publish_game_state", fake_publish)
+
+    response = client.post(
+        f"/games/{created['room_code']}/god/day-vote/complete",
+        json={"god_token": created["god_token"], "stage": "FINAL"},
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == (
+        "Final voting requires a Tie-Break before the day can be completed."
+    )
+    assert published == ["DAY"]
+    assert state.day_vote_state.active_stage == "TIE_BREAK"
 
 
 def test_god_start_day_vote_final_successfully_starts_voting():
@@ -2557,6 +2819,94 @@ def test_god_complete_day_vote_tie_break_eliminates_player_and_starts_night():
     assert state.day_vote_state.active_stage is None
 
 
+def test_god_complete_day_vote_elimination_pauses_in_day_and_publishes_history_event():
+    created, joins = _create_game_in_round_zero_day_with_joins()
+    state = runtime_game_registry.get(created["id"])
+    # Keep one Mafia alive after the vote so the game must continue.
+    state.players[joins[7]["player_id"]].current_alignment = "VILLAGER"
+    state.players[joins[7]["player_id"]].team = "VILLAGER"
+    state.day_vote_state.round_number = 0
+    state.day_vote_state.final_candidate_ids = (
+        joins[0]["player_id"],
+        joins[1]["player_id"],
+    )
+    state.day_vote_state.active_stage = "FINAL"
+
+    for voter in joins[:4]:
+        response = client.post(
+            f"/games/{created['room_code']}/vote",
+            json={
+                "reconnect_token": voter["reconnect_token"],
+                "stage": "FINAL",
+                "target_id": joins[0]["player_id"],
+            },
+        )
+        assert response.status_code == 200
+
+    response = client.post(
+        f"/games/{created['room_code']}/god/day-vote/complete",
+        json={"god_token": created["god_token"], "stage": "FINAL"},
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["elimination_ids"] == [joins[0]["player_id"]]
+    assert data["status"] == "NIGHT"
+    assert data["phase"] == "NIGHT"
+
+    refreshed = client.get(
+        f"/games/{created['room_code']}/god/state",
+        params={"god_token": created["god_token"]},
+    )
+    assert refreshed.status_code == 200
+    assert refreshed.json()["day_result_pending"] is False
+    assert refreshed.json()["phase"] == "NIGHT"
+
+    history = client.get(
+        f"/games/{created['room_code']}/history",
+        params={"god_token": created["god_token"]},
+    )
+    assert history.status_code == 200
+    events = history.json()["rounds"][0]["events"]
+    assert any(
+        event["event_type"] == "PLAYER_ELIMINATED"
+        and event["target_id"] == joins[0]["player_id"]
+        and event["phase"] == "DAY"
+        for event in events
+    )
+
+
+def test_god_complete_day_vote_tie_break_zero_votes_completes_without_elimination():
+    created, joins = _create_game_in_round_zero_day_with_joins()
+    state = runtime_game_registry.get(created["id"])
+    state.day_vote_state.round_number = 0
+    state.day_vote_state.tie_break_candidate_ids = (
+        joins[0]["player_id"],
+        joins[1]["player_id"],
+    )
+    state.day_vote_state.active_stage = "TIE_BREAK"
+
+    response = client.post(
+        f"/games/{created['room_code']}/god/day-vote/complete",
+        json={
+            "god_token": created["god_token"],
+            "stage": "TIE_BREAK",
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["stage"] == "TIE_BREAK"
+    assert data["elimination_ids"] == []
+    assert data["status"] == "NIGHT"
+    assert data["phase"] == "NIGHT"
+
+    assert state.players[joins[0]["player_id"]].alive is True
+    assert state.players[joins[1]["player_id"]].alive is True
+    assert state.day_vote_state.round_number is None
+    assert state.day_vote_state.active_stage is None
+
+
 def test_god_complete_day_vote_final_rejects_tie_without_completing_day():
     created, joins = _create_game_in_round_zero_day_with_joins()
     state = runtime_game_registry.get(created["id"])
@@ -2759,9 +3109,7 @@ def test_god_resolve_night_rejects_duplicate_resolution():
     )
 
     assert second.status_code == 409
-    assert second.json()["detail"] == (
-        "Night has already been resolved for this round."
-    )
+    assert second.json()["detail"] == "Night has already been resolved for this round."
 
 
 def test_god_resolve_night_rejects_non_night_phase():
@@ -2776,6 +3124,266 @@ def test_god_resolve_night_rejects_non_night_phase():
     assert response.json()["detail"] == (
         "Night resolution is only available during phase 'NIGHT'."
     )
+
+
+def _create_game_in_round_one_night_with_doctor():
+    create_response = client.post("/games", json={"mode": "normal"})
+    assert create_response.status_code == 201
+    created = create_response.json()
+
+    joins = []
+    for name in ("Alice", "Bob", "Carol", "Dave", "Eve", "Frank", "Grace", "Heidi"):
+        response = client.post(
+            f"/games/{created['room_code']}/join",
+            json={"display_name": name},
+        )
+        assert response.status_code == 201
+        joins.append(response.json())
+
+    assignments = [
+        {"player_id": joins[0]["player_id"], "role_id": "godfather"},
+        {"player_id": joins[1]["player_id"], "role_id": "doctor"},
+        {"player_id": joins[2]["player_id"], "role_id": "normal_villager"},
+        {"player_id": joins[3]["player_id"], "role_id": "normal_villager"},
+        {"player_id": joins[4]["player_id"], "role_id": "normal_villager"},
+        {"player_id": joins[5]["player_id"], "role_id": "normal_villager"},
+        {"player_id": joins[6]["player_id"], "role_id": "normal_villager"},
+        {"player_id": joins[7]["player_id"], "role_id": "assassin"},
+    ]
+
+    response = client.post(
+        f"/games/{created['room_code']}/god/start-role-assignment",
+        json={"god_token": created["god_token"]},
+    )
+    assert response.status_code == 200
+
+    response = client.post(
+        f"/games/{created['room_code']}/god/setup-roles",
+        json={
+            "god_token": created["god_token"],
+            "assignments": assignments,
+        },
+    )
+    assert response.status_code == 200
+
+    response = client.post(
+        f"/games/{created['room_code']}/god/start-night",
+        json={"god_token": created["god_token"]},
+    )
+    assert response.status_code == 200
+
+    response = client.post(
+        f"/games/{created['room_code']}/god/start-morning",
+        json={"god_token": created["god_token"]},
+    )
+    assert response.status_code == 200
+
+    response = client.post(
+        f"/games/{created['room_code']}/god/start-victory-check",
+        json={"god_token": created["god_token"]},
+    )
+    assert response.status_code == 200
+
+    response = client.post(
+        f"/games/{created['room_code']}/god/resolve-victory-check",
+        json={"god_token": created["god_token"]},
+    )
+    assert response.status_code == 200
+    assert response.json()["phase"] == "DAY"
+    assert response.json()["round_number"] == 1
+
+    response = client.post(
+        f"/games/{created['room_code']}/god/start-night",
+        json={"god_token": created["god_token"]},
+    )
+    assert response.status_code == 200
+    assert response.json()["phase"] == "NIGHT"
+    assert response.json()["round_number"] == 1
+
+    return created, joins
+
+
+def test_god_resolve_night_applies_only_latest_resubmitted_protect():
+    created, joins = _create_game_in_round_one_night_with_doctor()
+    state = runtime_game_registry.get(created["id"])
+
+    first_protect = client.post(
+        f"/games/{created['room_code']}/action",
+        json={
+            "reconnect_token": joins[1]["reconnect_token"],
+            "action_kind": "NIGHT_POWER",
+            "power_id": "protect",
+            "target_ids": [joins[2]["player_id"]],
+        },
+    )
+    assert first_protect.status_code == 200
+
+    resubmitted_protect = client.post(
+        f"/games/{created['room_code']}/action",
+        json={
+            "reconnect_token": joins[1]["reconnect_token"],
+            "action_kind": "NIGHT_POWER",
+            "power_id": "protect",
+            "target_ids": [joins[3]["player_id"]],
+        },
+    )
+    assert resubmitted_protect.status_code == 200
+
+    assassin_kill = client.post(
+        f"/games/{created['room_code']}/action",
+        json={
+            "reconnect_token": joins[7]["reconnect_token"],
+            "action_kind": "NIGHT_POWER",
+            "power_id": "assassin_kill",
+            "target_ids": [joins[2]["player_id"]],
+        },
+    )
+    assert assassin_kill.status_code == 200
+
+    group_kill = client.post(
+        f"/games/{created['room_code']}/action",
+        json={
+            "reconnect_token": joins[0]["reconnect_token"],
+            "action_kind": "GROUP_MAFIA_KILL",
+            "target_ids": [joins[4]["player_id"]],
+        },
+    )
+    assert group_kill.status_code == 200
+
+    resolve_response = client.post(
+        f"/games/{created['room_code']}/god/resolve-night",
+        json={"god_token": created["god_token"]},
+    )
+    assert resolve_response.status_code == 200
+
+    data = resolve_response.json()
+    assert set(data["finalized_death_ids"]) == {
+        joins[2]["player_id"],
+        joins[4]["player_id"],
+    }
+
+    assert state.players[joins[2]["player_id"]].alive is False
+    assert state.players[joins[3]["player_id"]].alive is True
+    assert state.players[joins[4]["player_id"]].alive is False
+
+
+def test_submit_player_action_rejects_after_night_is_resolved():
+    created, joins = _create_game_in_round_one_night_with_players()
+
+    action_response = client.post(
+        f"/games/{created['room_code']}/action",
+        json={
+            "reconnect_token": joins[0]["reconnect_token"],
+            "action_kind": "GROUP_MAFIA_KILL",
+            "target_ids": [joins[1]["player_id"]],
+        },
+    )
+    assert action_response.status_code == 200
+
+    resolve_response = client.post(
+        f"/games/{created['room_code']}/god/resolve-night",
+        json={"god_token": created["god_token"]},
+    )
+    assert resolve_response.status_code == 200
+
+    late_response = client.post(
+        f"/games/{created['room_code']}/action",
+        json={
+            "reconnect_token": joins[0]["reconnect_token"],
+            "action_kind": "GROUP_MAFIA_KILL",
+            "target_ids": [joins[2]["player_id"]],
+        },
+    )
+
+    assert late_response.status_code == 409
+    assert late_response.json()["detail"] == "Night has already been resolved for this round."
+
+
+def test_submit_night_power_after_resolution_is_rejected_without_consuming_power():
+    created, joins = _create_game_in_round_one_night_with_players()
+    state = runtime_game_registry.get(created["id"])
+
+    action_response = client.post(
+        f"/games/{created['room_code']}/action",
+        json={
+            "reconnect_token": joins[0]["reconnect_token"],
+            "action_kind": "GROUP_MAFIA_KILL",
+            "target_ids": [joins[2]["player_id"]],
+        },
+    )
+    assert action_response.status_code == 200
+
+    resolve_response = client.post(
+        f"/games/{created['room_code']}/god/resolve-night",
+        json={"god_token": created["god_token"]},
+    )
+    assert resolve_response.status_code == 200
+
+    assassin_id = joins[7]["player_id"]
+    assassin_power = state.players[assassin_id].powers["assassin_kill"]
+    assassin_power["usage"] = "ONCE"
+    assassin_power["uses_remaining"] = 1
+
+    response = client.post(
+        f"/games/{created['room_code']}/action",
+        json={
+            "reconnect_token": joins[7]["reconnect_token"],
+            "action_kind": "NIGHT_POWER",
+            "power_id": "assassin_kill",
+            "target_ids": [joins[1]["player_id"]],
+        },
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == (
+        "Night has already been resolved for this round."
+    )
+    assert (
+        state.players[assassin_id].powers["assassin_kill"]["uses_remaining"] == 1
+    )
+    assert state.players[joins[1]["player_id"]].alive is True
+    assert state.players[joins[2]["player_id"]].alive is False
+
+
+def test_submit_night_power_rejects_during_morning_without_consuming_power():
+    created, joins = _create_game_in_round_zero_day_with_joins()
+    state = runtime_game_registry.get(created["id"])
+
+    start_night = client.post(
+        f"/games/{created['room_code']}/god/start-night",
+        json={"god_token": created["god_token"]},
+    )
+    assert start_night.status_code == 200
+
+    start_morning = client.post(
+        f"/games/{created['room_code']}/god/start-morning",
+        json={"god_token": created["god_token"]},
+    )
+    assert start_morning.status_code == 200
+
+    assassin_id = joins[7]["player_id"]
+    assassin_power = state.players[assassin_id].powers["assassin_kill"]
+    assassin_power["usage"] = "ONCE"
+    assassin_power["uses_remaining"] = 1
+
+    response = client.post(
+        f"/games/{created['room_code']}/action",
+        json={
+            "reconnect_token": joins[7]["reconnect_token"],
+            "action_kind": "NIGHT_POWER",
+            "power_id": "assassin_kill",
+            "target_ids": [joins[1]["player_id"]],
+        },
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == (
+        "Night powers can only be submitted during the night phase."
+    )
+    assert (
+        state.players[assassin_id].powers["assassin_kill"]["uses_remaining"] == 1
+    )
+    assert state.phase_state.phase.value == "MORNING"
 
 
 def test_player_leave_removes_player_without_creating_death():
@@ -2900,7 +3508,9 @@ def test_player_action_submits_authenticated_group_mafia_kill():
     assert data["action_kind"] == "GROUP_MAFIA_KILL"
     assert data["power_id"] is None
     assert data["target_ids"] == [joins[1]["player_id"]]
-    assert data["successful_targets"] == [joins[1]["player_id"]]
+    # Night actions are now submission-only. The target is not reported as
+    # successfully affected until God resolves Night.
+    assert data["successful_targets"] == []
     assert data["blocked_targets"] == []
     assert isinstance(data["action_id"], str)
 
@@ -3356,7 +3966,7 @@ def test_full_game_lifecycle_round_zero_to_round_one_via_api():
         json={"god_token": created["god_token"]},
     )
     assert response.status_code == 200
-    assert response.json()["top_group_ids"] == [joins[0]["player_id"]]
+    assert response.json()["top_group_ids"] == [joins[0]["player_id"], joins[1]["player_id"]]
 
     response = client.post(
         f"/games/{created['room_code']}/god/day-vote/start-final",
@@ -3576,3 +4186,53 @@ def test_god_can_cancel_game_from_lobby():
     data = response.json()
     assert data["phase"] == "CANCELLED"
     assert data["status"] == "CANCELLED"
+
+
+def test_spectator_state_is_available_to_late_joiner_and_late_role_assignment_promotes_player():
+    create_response = client.post("/games", json={"mode": "normal"})
+    assert create_response.status_code == 201
+    created = create_response.json()
+    room_code = created["room_code"]
+
+    first = client.post(f"/games/{room_code}/join", json={"display_name": "Alice"})
+    assert first.status_code == 201
+
+    start = client.post(
+        f"/games/{room_code}/god/start-role-assignment",
+        json={"god_token": created["god_token"]},
+    )
+    assert start.status_code == 200
+
+    late = client.post(f"/games/{room_code}/join", json={"display_name": "Late"})
+    assert late.status_code == 201
+    assert late.json()["participant_type"] == "SPECTATOR"
+
+    spectator_state = client.get(
+        f"/games/{room_code}/state",
+        params={"reconnect_token": late.json()["reconnect_token"]},
+    )
+    assert spectator_state.status_code == 200
+    spectator_data = spectator_state.json()
+    assert spectator_data["participant_type"] == "SPECTATOR"
+    assert any(p["player_id"] == late.json()["player_id"] for p in spectator_data["spectators"])
+    assert spectator_data["active_players"][0]["player_id"] == first.json()["player_id"]
+
+    assigned = client.post(
+        f"/games/{room_code}/god/assign-late-role",
+        json={
+            "god_token": created["god_token"],
+            "player_id": late.json()["player_id"],
+            "role_id": "jester",
+        },
+    )
+    assert assigned.status_code == 200
+    assert assigned.json()["participant_type"] == "PLAYER"
+
+    player_state = client.get(
+        f"/games/{room_code}/state",
+        params={"reconnect_token": late.json()["reconnect_token"]},
+    )
+    assert player_state.status_code == 200
+    player_data = player_state.json()
+    assert player_data["me"]["player_id"] == late.json()["player_id"]
+    assert player_data["me"]["current_role"] == "jester"

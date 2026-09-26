@@ -22,6 +22,7 @@ class ActionValidationResult:
     power_id: str | None = None
     target_ids: tuple[str, ...] = ()
     reason: str | None = None
+    hidden_target_restriction: bool = False
 
 
 @dataclass(frozen=True)
@@ -39,6 +40,7 @@ class ValidationPlayer:
     connection_state: str
     current_role: str | None
     powers: dict[str, dict[str, Any]]
+    action_history: tuple[dict[str, Any], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -54,6 +56,8 @@ class ValidationContext:
 def _invalid(
     intent: ActionIntent,
     reason: str,
+    *,
+    hidden_target_restriction: bool = False,
 ) -> ActionValidationResult:
     """Create a failed validation result."""
 
@@ -64,6 +68,7 @@ def _invalid(
         power_id=intent.power_id,
         target_ids=intent.target_ids,
         reason=reason,
+        hidden_target_restriction=hidden_target_restriction,
     )
 
 
@@ -147,8 +152,8 @@ def _validate_target_state(
 ) -> ActionValidationResult | None:
     """Validate target state, allowing explicitly dead-target powers."""
     allows_dead_target = (
-        intent.action_kind == ActionKind.NIGHT_POWER
-        and intent.power_id in DEAD_TARGET_NIGHT_POWERS
+        (intent.action_kind == ActionKind.NIGHT_POWER and intent.power_id in DEAD_TARGET_NIGHT_POWERS)
+        or (intent.action_kind == ActionKind.DAY_POWER and intent.power_id == "resurrect")
     )
 
     for target_id in intent.target_ids:
@@ -243,6 +248,13 @@ def _validate_phase_for_power(
                 "Night powers are disabled during Round 0.",
             )
 
+    elif intent.action_kind == ActionKind.DAY_POWER:
+        if context.phase != Phase.DAY:
+            return _invalid(
+                intent,
+                "Day powers can only be used during DAY.",
+            )
+
     return None
 
 
@@ -252,7 +264,7 @@ def _validate_power_kind(
 ) -> ActionValidationResult | None:
     """Ensure NIGHT_POWER references an active power."""
 
-    if intent.action_kind != ActionKind.NIGHT_POWER:
+    if intent.action_kind not in {ActionKind.NIGHT_POWER, ActionKind.DAY_POWER}:
         return None
 
     if intent.power_id is None:
@@ -297,8 +309,8 @@ def _validate_target_count(
 
     target_count = len(intent.target_ids)
 
-    if intent.action_kind == ActionKind.NIGHT_POWER:
-        if intent.power_id in TARGETLESS_NIGHT_POWERS:
+    if intent.action_kind in {ActionKind.NIGHT_POWER, ActionKind.DAY_POWER}:
+        if intent.action_kind == ActionKind.NIGHT_POWER and intent.power_id in TARGETLESS_NIGHT_POWERS:
             if target_count != 0:
                 return _invalid(
                     intent,
@@ -376,13 +388,13 @@ def _validate_power_usage_state(
 ) -> ActionValidationResult | None:
     """Validate usage metadata before an action reaches resolution."""
 
-    if intent.action_kind != ActionKind.NIGHT_POWER:
+    if intent.action_kind not in {ActionKind.NIGHT_POWER, ActionKind.DAY_POWER}:
         return None
 
     if intent.power_id is None:
         return _invalid(
             intent,
-            "A night power requires a power ID.",
+            "A power action requires a power ID.",
         )
 
     power = actor.powers.get(intent.power_id)
@@ -444,16 +456,26 @@ TARGETLESS_NIGHT_POWERS = {
     "fake_role_reveal",
 }
 
+# Powers that are active in the catalogue but are not nighttime powers.
+# Thief and Parasite may only steal/control an active NIGHT power.
+NON_NIGHT_ACTIVE_POWERS = {
+    "king_elimination",
+    "suicide_bomber",
+    "reveal_role",
+    "resurrect",
+    "replace_final_vote_slot",
+}
+
+SUICIDE_BOMBER_FORBIDDEN_ROLES = {
+    "king",
+    "joker",
+}
+
 BRAINWASH_FORBIDDEN_ROLES = {
     "cop",
     "king",
     "rogue",
     "granny",
-    "joker",
-}
-
-SUICIDE_BOMBER_FORBIDDEN_ROLES = {
-    "king",
     "joker",
 }
 
@@ -502,9 +524,12 @@ def _validate_current_role(
                 "Only Group Mafia roles can submit the Mafia group kill.",
             )
 
-    if intent.action_kind == ActionKind.NIGHT_POWER:
+    if intent.action_kind in {ActionKind.NIGHT_POWER, ActionKind.DAY_POWER}:
         if intent.power_id is None:
-            return _invalid(intent, "A night power requires a power ID.")
+            return _invalid(
+                intent,
+                "A power action requires a power ID.",
+            )
 
         if intent.power_id not in actor.powers:
             return _invalid(
@@ -512,11 +537,20 @@ def _validate_current_role(
                 f"Actor does not have power '{intent.power_id}'.",
             )
 
-        if intent.power_id not in set(role.active_powers):
+        if (
+            intent.power_id not in set(role.active_powers)
+            and intent.power_id != "gun_kill"
+        ):
             return _invalid(
                 intent,
                 f"Role '{actor.current_role}' does not own active power "
                 f"'{intent.power_id}'.",
+            )
+
+        if intent.action_kind == ActionKind.DAY_POWER and intent.power_id not in {"reveal_role", "resurrect"}:
+            return _invalid(
+                intent,
+                f"Day power '{intent.power_id}' is not supported.",
             )
 
     return None
@@ -530,7 +564,7 @@ def _validate_power_specific_targets(
     """Validate deterministic target restrictions before resolution."""
 
     if (
-        intent.action_kind != ActionKind.NIGHT_POWER
+        intent.action_kind not in {ActionKind.NIGHT_POWER, ActionKind.DAY_POWER}
         and intent.action_kind != ActionKind.SUICIDE_BOMBER
     ):
         return None
@@ -543,7 +577,8 @@ def _validate_power_specific_targets(
             if target.current_role in SUICIDE_BOMBER_FORBIDDEN_ROLES:
                 return _invalid(
                     intent,
-                    f"Suicide Bomber cannot target role '{target.current_role}'.",
+                    "This action has no effect on that target.",
+                    hidden_target_restriction=True,
                 )
 
         return None
@@ -553,45 +588,199 @@ def _validate_power_specific_targets(
 
     if intent.power_id == "brainwash":
         for target in targets:
-            target_role = target.current_role
-            if target_role is None:
-                return _invalid(
-                    intent,
-                    "Brainwash cannot target a player without a current role.",
-                )
-
-            target_definition = role_map.get(target_role)
+            target_definition = role_map.get(target.current_role)
             if (
-                target_definition is not None
-                and target_definition.team == "GROUP_MAFIA"
+                target.current_role in BRAINWASH_FORBIDDEN_ROLES
+                or (target_definition is not None and target_definition.team == "GROUP_MAFIA")
             ):
                 return _invalid(
                     intent,
-                    "Brainwash cannot target a Group Mafia player.",
+                    "This action has no effect on that target.",
+                    hidden_target_restriction=True,
                 )
 
-            if target_role in BRAINWASH_FORBIDDEN_ROLES:
+    if intent.power_id in {"steal_power", "control_power"}:
+        if len(targets) != 1:
+            return _invalid(
+                intent,
+                f"{intent.power_id} requires exactly one power-owner target.",
+            )
+
+        target_id = intent.target_ids[0]
+        if target_id == intent.actor_id:
+            return _invalid(
+                intent,
+                f"{intent.power_id} cannot target its own actor.",
+            )
+
+        selected_key = (
+            "stolen_power_id"
+            if intent.power_id == "steal_power"
+            else "controlled_power_id"
+        )
+        selected_power_id = intent.metadata.get(selected_key)
+        if not isinstance(selected_power_id, str) or not selected_power_id:
+            return _invalid(
+                intent,
+                f"{intent.power_id} requires metadata field '{selected_key}'.",
+            )
+
+        target_power = targets[0].__dict__.get("powers", {}).get(selected_power_id)
+        if target_power is None:
+            return _invalid(
+                intent,
+                f"Target does not have active power '{selected_power_id}'.",
+            )
+
+        if target_power.get("kind") != "ACTIVE":
+            return _invalid(
+                intent,
+                f"Power '{selected_power_id}' is passive and cannot be "
+                f"{'stolen' if intent.power_id == 'steal_power' else 'controlled'}.",
+            )
+
+        if selected_power_id in NON_NIGHT_ACTIVE_POWERS:
+            return _invalid(
+                intent,
+                f"Power '{selected_power_id}' is not a nighttime power.",
+            )
+
+        if not isinstance(target_power.get("enabled"), bool) or not target_power.get("enabled"):
+            return _invalid(
+                intent,
+                f"Power '{selected_power_id}' is not currently enabled.",
+            )
+
+        usage = target_power.get("usage")
+        if usage in {"ONCE", "LIMITED"} and (
+            not isinstance(target_power.get("uses_remaining"), int)
+            or target_power.get("uses_remaining", 0) <= 0
+        ):
+            return _invalid(
+                intent,
+                f"Power '{selected_power_id}' has no uses remaining.",
+            )
+
+        # The controlled/stolen power may need its own player targets.
+        # They are supplied separately in metadata so the owner target is
+        # not confused with the power's destination.
+        selected_targets = intent.metadata.get(
+            "stolen_target_ids" if intent.power_id == "steal_power"
+            else "controlled_target_ids"
+        )
+        if selected_targets is None:
+            selected_targets = []
+        if not isinstance(selected_targets, list) or not all(
+            isinstance(value, str) and value for value in selected_targets
+        ):
+            return _invalid(
+                intent,
+                "Borrowed power target IDs must be a list of player IDs.",
+            )
+
+        for selected_target_id in selected_targets:
+            selected_target = context.players.get(selected_target_id)
+            if selected_target is None:
                 return _invalid(
                     intent,
-                    f"Brainwash cannot target role '{target_role}'.",
+                    f"Borrowed power target '{selected_target_id}' does not exist.",
+                )
+            if not selected_target.in_game:
+                return _invalid(
+                    intent,
+                    f"Borrowed power target '{selected_target_id}' is no longer in the game.",
+                )
+
+    if intent.power_id == "restrict_day_candidates":
+        if len(targets) != 2:
+            return _invalid(
+                intent,
+                "Pollster must select exactly two players.",
+            )
+
+    if intent.power_id == "protect_from_voteout":
+        if len(targets) != 1:
+            return _invalid(
+                intent,
+                "Lawyer must select exactly one player.",
+            )
+
+    if intent.power_id == "protect":
+        actor = context.players[intent.actor_id]
+        if actor.current_role in {"doctor", "secret_service"}:
+            if intent.actor_id in intent.target_ids:
+                return _invalid(
+                    intent,
+                    f"{actor.current_role} must protect another player.",
                 )
 
     if intent.power_id == "role_block":
+        actor = context.players[intent.actor_id]
+        if actor.current_role == "alcoholic":
+            previous_round = int(context.round_number) - 1
+            previous_targets = {
+                target_id
+                for entry in (actor.action_history or [])
+                if isinstance(entry, dict)
+                and entry.get("phase") == "NIGHT"
+                and entry.get("round_number") == previous_round
+                and entry.get("power_id") == "role_block"
+                for target_id in (entry.get("target_ids") or [])
+                if isinstance(target_id, str)
+            }
+            if previous_targets.intersection(intent.target_ids):
+                return _invalid(
+                    intent,
+                    "Alcoholic cannot target the same player on consecutive nights.",
+                )
+
         for target in targets:
             if target.current_role in {"joker", "king"}:
                 return _invalid(
                     intent,
-                    f"Alcoholic cannot role-block role "
-                    f"'{target.current_role}'.",
+                    "This action has no effect on that target.",
+                    hidden_target_restriction=True,
                 )
 
-    if intent.power_id == "kill_joker":
+    if intent.power_id == "give_gun":
         for target in targets:
-            if target.current_role != "joker":
+            if target.current_role is None:
+                return _invalid(intent, "Gun recipient must have a current role.")
+
+    if intent.power_id == "gun_kill":
+        if len(targets) != 1:
+            return _invalid(intent, "Gun kill requires exactly one target.")
+
+    if intent.power_id == "assassin_kill":
+        for target in targets:
+            target_definition = role_map.get(target.current_role)
+            if target_definition is not None and target_definition.team == "GROUP_MAFIA":
                 return _invalid(
                     intent,
-                    "Joker Hunter can only target the Joker.",
+                    "Assassin cannot target a Group Mafia player.",
                 )
+
+    if intent.power_id in {
+        "jack_kill",
+        "sergeant_kill",
+        "crusader_kill",
+        "assassin_kill",
+        "gun_kill",
+    }:
+        for target in targets:
+            if target.current_role == "joker":
+                return _invalid(
+                    intent,
+                    "This action has no effect on that target.",
+                    hidden_target_restriction=True,
+                )
+
+    if intent.power_id == "protect_from_voteout":
+        actor = context.players[intent.actor_id]
+        # The application state stores the round in actor status so the
+        # repeatable power still obeys the once-per-round rule.
+        # ValidationPlayer intentionally carries no status field, so this
+        # check is performed by the resolver when the action is resolved.
 
     return None
 
@@ -695,7 +884,7 @@ def validate_action(
     if self_target_error is not None:
         return self_target_error
 
-    if intent.action_kind == ActionKind.NIGHT_POWER:
+    if intent.action_kind in {ActionKind.NIGHT_POWER, ActionKind.DAY_POWER}:
         power_reference_error = _validate_power_reference(
             intent=intent,
             actor=actor,
@@ -735,6 +924,13 @@ def validate_action(
                 "Day votes can only be submitted during DAY.",
             )
 
+    elif intent.action_kind == ActionKind.DAY_POWER:
+        if context.phase != Phase.DAY:
+            return _invalid(
+                intent,
+                "Day powers can only be used during DAY.",
+            )
+
     elif intent.action_kind == ActionKind.KING_ELIMINATION:
         if context.phase != Phase.DAY:
             return _invalid(
@@ -742,11 +938,29 @@ def validate_action(
                 "King elimination can only be used during DAY.",
             )
 
+        if (
+            context.round_number == 0
+            and not context.round_zero_powers_enabled
+        ):
+            return _invalid(
+                intent,
+                "Powers are disabled during Round 0.",
+            )
+
     elif intent.action_kind == ActionKind.SUICIDE_BOMBER:
         if context.phase != Phase.DAY:
             return _invalid(
                 intent,
                 "Suicide Bomber can only be used during DAY.",
+            )
+
+        if (
+            context.round_number == 0
+            and not context.round_zero_powers_enabled
+        ):
+            return _invalid(
+                intent,
+                "Powers are disabled during Round 0.",
             )
 
     elif intent.action_kind == ActionKind.GROUP_MAFIA_KILL:

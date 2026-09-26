@@ -22,6 +22,7 @@ def _start_server():
         host="127.0.0.1",
         port=0,
         log_level="error",
+        lifespan="off",
     )
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, daemon=True)
@@ -280,8 +281,12 @@ def test_full_backend_stack_database_api_runtime_socketio():
         assert state_response.status_code == 200, state_response.text
         player_state = state_response.json()
 
+        # Batch 1 deliberately defers victory evaluation until the normal
+        # Morning -> Victory Check boundary. Resolving Night therefore leaves
+        # the game in NIGHT even if the death makes a faction eligible to win.
         assert player_state["phase"] == "NIGHT"
         assert player_state["round_number"] == 1
+        assert player_state["night_resolved"] is True
         assert player_state["me"]["player_id"] == joins[0]["player_id"]
         assert player_state["me"]["alive"] is True
         assert player_state["me"]["in_game"] is True

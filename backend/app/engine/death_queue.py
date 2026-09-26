@@ -63,7 +63,7 @@ def _validate_death_event(event: DeathEvent) -> None:
 
     if (
         event.primary_source_id == event.victim_id
-        and event.cause != DeathCause.SUICIDE_BOMBER
+        and event.cause not in {DeathCause.SUICIDE_BOMBER, DeathCause.SACRIFICE}
     ):
         raise DeathQueueError(
             "A player cannot be their own primary death source "
@@ -72,7 +72,7 @@ def _validate_death_event(event: DeathEvent) -> None:
 
     if (
         event.victim_id in event.contributing_source_ids
-        and event.cause != DeathCause.SUICIDE_BOMBER
+        and event.cause not in {DeathCause.SUICIDE_BOMBER, DeathCause.SACRIFICE}
     ):
         raise DeathQueueError(
             "A victim cannot be listed as their own contributing source "
@@ -111,6 +111,7 @@ def _is_death_causing_event(event: DeathEvent) -> bool:
         DeathCause.KING_ELIMINATION,
         DeathCause.DEATH_TRIGGER,
         DeathCause.AUTOMATIC,
+        DeathCause.SACRIFICE,
     }:
         return True
 
@@ -148,7 +149,29 @@ def _merge_source_ids(
 
     if event.metadata:
         for key, value in event.metadata.items():
-            if key not in metadata:
+            if key == "contributing_killer_power_ids":
+                existing_map = metadata.get(key)
+                if not isinstance(existing_map, dict):
+                    existing_map = {}
+                if isinstance(value, dict):
+                    for source_id, power_id in value.items():
+                        if source_id not in existing_map:
+                            existing_map[source_id] = deepcopy(power_id)
+                    metadata[key] = existing_map
+                elif key not in metadata:
+                    metadata[key] = deepcopy(value)
+            elif key == "killer_power_id":
+                # Preserve the primary power while also indexing it by
+                # source so later simultaneous killer events can qualify
+                # rules such as Converter.
+                existing_map = metadata.get("contributing_killer_power_ids")
+                if not isinstance(existing_map, dict):
+                    existing_map = {}
+                source_id = event.primary_source_id
+                if source_id is not None and source_id not in existing_map:
+                    existing_map[source_id] = deepcopy(value)
+                metadata["contributing_killer_power_ids"] = existing_map
+            elif key not in metadata:
                 metadata[key] = deepcopy(value)
 
     return FinalizedDeath(
@@ -292,6 +315,22 @@ class DeathQueue:
             prevented=event.prevented,
             metadata=deepcopy(event.metadata),
         )
+
+        # Merge all already-queued events for the same victim before the
+        # first death-trigger handler runs. These represent simultaneous
+        # causes of one final death and must be visible together to rules
+        # such as Jester, Granny, and Converter.
+        remaining = deque()
+        while self.state.pending:
+            pending_event = self.state.pending.popleft()
+            if pending_event.victim_id == event.victim_id:
+                finalized = _merge_source_ids(
+                    existing=finalized,
+                    event=pending_event,
+                )
+            else:
+                remaining.append(pending_event)
+        self.state.pending = remaining
 
         self.state.finalized.append(finalized)
         self.state.finalized_victims.add(event.victim_id)

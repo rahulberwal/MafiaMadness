@@ -5,6 +5,11 @@ from typing import Any
 import socketio
 
 from app.database import SessionLocal
+from app.engine.day_vote_resolution import (
+    DayVoteCandidateState,
+    DayVotePlayer,
+    get_legal_normal_candidates,
+)
 from app.models.game import Game
 from app.runtime import runtime_game_registry
 from app.services.god_session_service import (
@@ -50,8 +55,10 @@ def _runtime_player_payload(player: Any) -> dict[str, Any]:
         "statuses": player.statuses,
         "powers": player.powers,
         "role_history": player.role_history,
+        "action_history": player.action_history,
         "death_info": player.death_info,
         "connection_state": player.connection_state,
+        "participant_type": getattr(player, "participant_type", "PLAYER"),
     }
 
 
@@ -65,32 +72,101 @@ def _public_player_payload(player: Any) -> dict[str, Any]:
     }
 
 
-def _player_state_payload(game: Any, runtime_state: Any, player: Any) -> dict[str, Any]:
+def _day_vote_state_payload(runtime_state: Any) -> dict[str, Any]:
+    voting_state = runtime_state.day_vote_state
+    if voting_state.active_stage == "TOP_GROUP":
+        players = {
+            player.player_id: DayVotePlayer(
+                player_id=player.player_id,
+                alive=player.alive,
+                in_game=player.in_game,
+                current_role=player.current_role,
+            )
+            for player in runtime_state.players.values()
+        }
+        legal_candidate_ids = list(
+            get_legal_normal_candidates(
+                players=players,
+                candidate_state=DayVoteCandidateState(
+                    lawyer_protected_id=voting_state.lawyer_protected_id,
+                    pollster_selected_ids=voting_state.pollster_selected_ids,
+                ),
+            )
+        )
+    elif voting_state.active_stage == "FINAL":
+        legal_candidate_ids = list(voting_state.final_candidate_ids)
+    elif voting_state.active_stage == "TIE_BREAK":
+        legal_candidate_ids = list(voting_state.tie_break_candidate_ids)
+    else:
+        legal_candidate_ids = []
+
     return {
-        "game_id": game.id,
-        "room_code": game.room_code,
-        "status": game.status.value,
-        "round_number": runtime_state.phase_state.round_number,
-        "phase": runtime_state.phase_state.phase.value,
-        "mode": runtime_state.mode,
-        "ruleset_version": runtime_state.ruleset_version,
-        "role_config_version": runtime_state.role_config_version,
-        "mode_version": runtime_state.mode_version,
-        "max_players": runtime_state.max_players,
-        "player_count": sum(
-            1 for candidate in runtime_state.players.values() if candidate.in_game
-        ),
-        "players": [
-            _public_player_payload(candidate)
-            for candidate in runtime_state.players.values()
-            if candidate.in_game
-        ],
-        "me": _runtime_player_payload(player),
+        "round_number": voting_state.round_number,
+        "active_stage": voting_state.active_stage,
+        "legal_candidate_ids": legal_candidate_ids,
+        "top_group_ids": list(voting_state.top_group_ids),
+        "final_candidate_ids": list(voting_state.final_candidate_ids),
+        "tie_break_candidate_ids": list(voting_state.tie_break_candidate_ids),
     }
 
 
-def _runtime_player_state_payload(runtime_state: Any, player: Any) -> dict[str, Any]:
+def _day_interruption_state_payload(runtime_state: Any) -> dict[str, Any]:
+    raw_requests = runtime_state.metadata.get("day_interruption_requests", [])
+    requests = []
+    if isinstance(raw_requests, list):
+        for item in raw_requests:
+            if not isinstance(item, dict):
+                continue
+            try:
+                requests.append({
+                    "request_id": str(item["request_id"]),
+                    "actor_id": str(item["actor_id"]),
+                    "kind": str(item["kind"]),
+                    "target_id": str(item["target_id"]),
+                    "accepted_at": float(item["accepted_at"]),
+                })
+            except (KeyError, TypeError, ValueError):
+                continue
     return {
+        "pending": bool(runtime_state.metadata.get("day_interruption_pending", False)),
+        "resolved": bool(runtime_state.metadata.get("day_interruption_resolved")),
+        "requests": requests,
+    }
+
+
+def _spectator_state_payload(runtime_state: Any) -> dict[str, Any]:
+    """Build the public state visible to a spectator."""
+    return {
+        "game_id": runtime_state.game_id,
+        "room_code": runtime_state.room_code,
+        "participant_type": "SPECTATOR",
+        "spectators": [
+            _public_player_payload(candidate)
+            for candidate in runtime_state.players.values()
+            if getattr(candidate, "participant_type", "PLAYER") == "SPECTATOR"
+        ],
+        "active_players": [
+            _public_player_payload(candidate)
+            for candidate in runtime_state.players.values()
+            if getattr(candidate, "participant_type", "PLAYER") == "PLAYER"
+            and candidate.in_game
+        ],
+        "morning_announcement": runtime_state.metadata.get(
+            "speaker_morning_announcement"
+        ),
+        "day_interruption": _day_interruption_state_payload(runtime_state),
+        "night_resolved": bool(runtime_state.metadata.get("night_resolved")),
+    }
+
+
+def _active_player_state_payload(
+    runtime_state: Any,
+    player: Any,
+) -> dict[str, Any]:
+    """Build the private self/public roster state for a player-like participant."""
+    participant_type = getattr(player, "participant_type", "PLAYER")
+    return {
+        "participant_type": participant_type,
         "game_id": runtime_state.game_id,
         "room_code": runtime_state.room_code,
         "status": runtime_state.phase_state.phase.value,
@@ -102,16 +178,48 @@ def _runtime_player_state_payload(runtime_state: Any, player: Any) -> dict[str, 
         "mode_version": runtime_state.mode_version,
         "max_players": runtime_state.max_players,
         "player_count": sum(
-            1 for candidate in runtime_state.players.values() if candidate.in_game
+            1
+            for candidate in runtime_state.players.values()
+            if candidate.participant_type == "PLAYER" and candidate.in_game
         ),
+        # Never expose another participant's private role/power state.
+        # Demigods use the same public roster boundary as ordinary players.
         "players": [
             _public_player_payload(candidate)
             for candidate in runtime_state.players.values()
-            if candidate.in_game
+            if candidate.participant_type == "PLAYER" and candidate.in_game
         ],
         "me": _runtime_player_payload(player),
+        "day_vote": _day_vote_state_payload(runtime_state),
+        "morning_announcement": runtime_state.metadata.get(
+            "speaker_morning_announcement"
+        ),
+        "day_interruption": _day_interruption_state_payload(runtime_state),
+        "night_resolved": bool(runtime_state.metadata.get("night_resolved")),
     }
 
+
+def _player_state_payload(
+    game: Any,
+    runtime_state: Any,
+    player: Any,
+) -> dict[str, Any]:
+    """Build the initial REST-equivalent state sent on Socket.IO connect."""
+    if getattr(player, "participant_type", "PLAYER") == "SPECTATOR":
+        return _spectator_state_payload(runtime_state)
+
+    return _active_player_state_payload(runtime_state, player)
+
+
+def _runtime_player_state_payload(
+    runtime_state: Any,
+    player: Any,
+) -> dict[str, Any]:
+    """Build the tailored state emitted to one connected participant."""
+    if getattr(player, "participant_type", "PLAYER") == "SPECTATOR":
+        return _spectator_state_payload(runtime_state)
+
+    return _active_player_state_payload(runtime_state, player)
 
 def _god_state_payload(game: Any, runtime_state: Any) -> dict[str, Any]:
     return {
@@ -134,13 +242,18 @@ def _god_state_payload(game: Any, runtime_state: Any) -> dict[str, Any]:
             _runtime_player_payload(candidate)
             for candidate in runtime_state.players.values()
         ],
+        "day_vote": _day_vote_state_payload(runtime_state),
+        "day_interruption": _day_interruption_state_payload(runtime_state),
+        "night_resolved": bool(runtime_state.metadata.get("night_resolved")),
     }
 
 
 async def publish_game_state(runtime_state: Any) -> None:
     """Broadcast the current tailored state to every connected audience."""
     for player in runtime_state.players.values():
-        if not player.in_game:
+        if player.participant_type == "PLAYER" and not player.in_game:
+            continue
+        if player.participant_type not in {"PLAYER", "SPECTATOR", "DEMIGOD"}:
             continue
         await sio.emit(
             "game_state",
@@ -170,6 +283,8 @@ async def publish_game_state(runtime_state: Any) -> None:
                 _runtime_player_payload(candidate)
                 for candidate in runtime_state.players.values()
             ],
+            "day_vote": _day_vote_state_payload(runtime_state),
+            "day_interruption": _day_interruption_state_payload(runtime_state),
         },
         room=god_room(runtime_state.game_id),
     )
@@ -207,7 +322,7 @@ async def connect(sid: str, environ: dict, auth: dict | None):
             player = player_session.game_player
             game = player.game
 
-            if not player.in_game:
+            if player.participant_type == "PLAYER" and not player.in_game:
                 return False
 
             runtime_state = runtime_game_registry.get(game.id)
@@ -311,7 +426,7 @@ async def disconnect(sid: str, reason: str | None = None):
         player_session = service.get_session(reconnect_token)
         player = player_session.game_player
 
-        if not player.in_game or not player_session.connected:
+        if (player.participant_type == "PLAYER" and not player.in_game) or not player_session.connected:
             return None
 
         service.disconnect(reconnect_token)

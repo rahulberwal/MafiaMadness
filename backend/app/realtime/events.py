@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from copy import deepcopy
 from typing import Any
 
@@ -12,7 +13,9 @@ _PUBLIC_DATA_FIELDS: dict[str, tuple[str, ...]] = {
     "PLAYER_KILLED": ("death_cause",),
     "PLAYER_ELIMINATED": ("elimination_reason",),
     "PLAYER_RESURRECTED": ("display_name",),
+    "DEAD_ROLES_REVEALED": ("dead_roles", "dead_role_counts"),
     "PLAYER_TRANSFORMED": ("new_public_role",),
+    "LAMB_ROLE_REVEAL": ("revealed_role",),
     "ROUND_STARTED": ("round_number", "phase"),
     "ROUND_ENDED": ("round_number",),
     "VICTORY_DECLARED": ("winner",),
@@ -46,6 +49,16 @@ def public_event_payload(event: Any) -> dict[str, Any]:
             if isinstance(death_info, dict) and death_info.get("cause")
             else "NIGHT_KILL"
         }
+    elif event_type == "PLAYER_ELIMINATED":
+        allowed = _PUBLIC_DATA_FIELDS.get(event_type, ())
+        public_data = {
+            key: deepcopy(data[key])
+            for key in allowed
+            if isinstance(data, dict) and key in data
+        }
+        target = getattr(event, "target", None)
+        if target is not None and getattr(target, "display_name", None):
+            public_data["display_name"] = target.display_name
     else:
         allowed = _PUBLIC_DATA_FIELDS.get(event_type, ())
         public_data = {
@@ -82,12 +95,52 @@ def public_event_payload(event: Any) -> dict[str, Any]:
     }
 
 
-async def publish_game_event(event: Any) -> None:
-    await sio.emit(
+async def _safe_emit(event_name: str, payload: Any, *, room: str) -> None:
+    """Keep REST mutations from hanging on a slow/broken realtime transport."""
+    try:
+        await asyncio.wait_for(
+            sio.emit(event_name, payload, room=room),
+            timeout=2.0,
+        )
+    except Exception:
+        # REST/database state is authoritative; realtime delivery is best effort.
+        pass
+
+
+def _private_event_recipient_ids(event: Any) -> tuple[str, ...]:
+    """Return the participant rooms that may receive a private event."""
+    event_type = getattr(event.event_type, "value", str(event.event_type))
+    if event_type != "ACTION_BLOCKED":
+        return ()
+    actor_id = getattr(event, "actor_id", None)
+    return (str(actor_id),) if actor_id else ()
+
+
+def _is_private_event(event: Any) -> bool:
+    event_type = getattr(event.event_type, "value", str(event.event_type))
+    return event_type in {"ACTION_BLOCKED"}
+
+
+async def _publish_event_to_recipients(event: Any) -> None:
+    payload = public_event_payload(event)
+    if _is_private_event(event):
+        for player_id in _private_event_recipient_ids(event):
+            await _safe_emit(
+                "game_event",
+                payload,
+                room=f"player:{player_id}",
+            )
+        return
+
+    await _safe_emit(
         "game_event",
-        public_event_payload(event),
+        payload,
         room=game_room(event.game_id),
     )
+
+
+async def publish_game_event(event: Any) -> None:
+    await _publish_event_to_recipients(event)
     try:
         runtime_state = runtime_game_registry.get(event.game_id)
         await publish_game_state(runtime_state)
@@ -101,11 +154,7 @@ async def publish_game_events(events: Any) -> None:
     game_ids = set()
     for event in events:
         game_ids.add(event.game_id)
-        await sio.emit(
-            "game_event",
-            public_event_payload(event),
-            room=game_room(event.game_id),
-        )
+        await _publish_event_to_recipients(event)
 
     for game_id in game_ids:
         try:

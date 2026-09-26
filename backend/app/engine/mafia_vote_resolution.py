@@ -265,6 +265,24 @@ def _validate_second_round_targets(
             )
 
 
+def resolve_group_mafia_vote_round(
+    players: dict[str, MafiaVotePlayer],
+    votes: Iterable[MafiaVoteSubmission],
+) -> MafiaVoteRoundResult:
+    """Validate and count one Group Mafia voting round.
+
+    This is intentionally separate from final kill resolution so callers that
+    manage the two-stage vote lifecycle can inspect a primary-round tie
+    without incorrectly treating the missing tie-break vote as an error.
+    """
+
+    _validate_players(players)
+    return _count_votes(
+        votes=tuple(votes),
+        players=players,
+    )
+
+
 def resolve_group_mafia_kill(
     players: dict[str, MafiaVotePlayer],
     first_round_votes: Iterable[MafiaVoteSubmission],
@@ -284,9 +302,9 @@ def resolve_group_mafia_kill(
 
     first_round_votes = tuple(first_round_votes)
 
-    first_round = _count_votes(
-        votes=first_round_votes,
+    first_round = resolve_group_mafia_vote_round(
         players=players,
+        votes=first_round_votes,
     )
 
     if first_round.winner_id is not None:

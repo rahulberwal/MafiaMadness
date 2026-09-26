@@ -43,6 +43,7 @@ def _apply_role_state(
     player.statuses = list(role_state.statuses)
     player.powers = role_state.powers
     player.role_history = list(role_state.role_history)
+    player.action_history = []
 
 
 def apply_role_assignment(

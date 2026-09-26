@@ -1,0 +1,1 @@
+SOURCE-ONLY VERSION: B6 deterministic scenario matrix v2; compatible with Python 3.13/3.14; no bundled .pyc required

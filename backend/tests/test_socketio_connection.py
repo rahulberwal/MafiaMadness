@@ -20,6 +20,7 @@ def socket_server():
         host="127.0.0.1",
         port=0,
         log_level="error",
+        lifespan="off",
     )
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, daemon=True)
@@ -307,3 +308,38 @@ def test_socketio_transport_disconnect_then_reconnect_restores_player_state(sock
     finally:
         if second.connected:
             second.disconnect()
+
+
+def test_socketio_spectator_receives_waiting_state(socket_server):
+    created = client.post("/games", json={"mode": "normal"}).json()
+    room_code = created["room_code"]
+    first = client.post(f"/games/{room_code}/join", json={"display_name": "Alice"}).json()
+    started = client.post(
+        f"/games/{room_code}/god/start-role-assignment",
+        json={"god_token": created["god_token"]},
+    )
+    assert started.status_code == 200
+    late = client.post(f"/games/{room_code}/join", json={"display_name": "Late"}).json()
+    assert late["participant_type"] == "SPECTATOR"
+
+    sio = socketio.Client()
+    received = []
+    event = threading.Event()
+
+    @sio.on("game_state")
+    def on_game_state(data):
+        received.append(data)
+        event.set()
+
+    sio.connect(
+        socket_server,
+        auth={"reconnect_token": late["reconnect_token"]},
+        transports=["polling"],
+    )
+    assert sio.connected
+    assert event.wait(timeout=5)
+    state = received[0]
+    assert state["participant_type"] == "SPECTATOR"
+    assert any(p["player_id"] == late["player_id"] for p in state["spectators"])
+    assert any(p["player_id"] == first["player_id"] for p in state["active_players"])
+    sio.disconnect()

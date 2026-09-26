@@ -68,101 +68,7 @@ def test_all_mafia_eliminated_means_villager_win():
     assert result.all_mafia_eliminated is True
 
 
-def test_mafia_ratio_does_not_activate_above_threshold():
-    resolver = VictoryResolver()
-
-    players = [
-        mafia("m1"),
-        mafia("m2"),
-        mafia("m3"),
-        villager("v1"),
-        villager("v2"),
-        villager("v3"),
-        villager("v4"),
-        villager("v5"),
-        villager("v6"),
-        villager("v7"),
-        villager("v8"),
-        villager("v9"),
-        villager("v10"),
-        villager("v11"),
-    ]
-
-    result = resolver.resolve(players, starting_core_players=20)
-
-    assert result.living_core_players == 14
-    assert result.activation_threshold == 10
-    assert result.check_activated is False
-    assert result.outcome == VictoryOutcome.CONTINUE
-
-
-def test_large_game_ratio_activates_at_ten_core_players():
-    resolver = VictoryResolver()
-
-    players = [
-        mafia("m1"),
-        mafia("m2"),
-        villager("v1"),
-        villager("v2"),
-        villager("v3"),
-        villager("v4"),
-        villager("v5"),
-        villager("v6"),
-        villager("v7"),
-        villager("v8"),
-    ]
-
-    result = resolver.resolve(players, starting_core_players=20)
-
-    assert result.living_core_players == 10
-    assert result.activation_threshold == 10
-    assert result.check_activated is True
-    assert result.mafia_ratio_met is False
-    assert result.outcome == VictoryOutcome.CONTINUE
-
-
-def test_large_game_ratio_does_not_win_when_villagers_exceed_three_times_mafia():
-    resolver = VictoryResolver()
-
-    players = [
-        mafia("m1"),
-        mafia("m2"),
-        villager("v1"),
-        villager("v2"),
-        villager("v3"),
-        villager("v4"),
-        villager("v5"),
-        villager("v6"),
-        villager("v7"),
-    ]
-
-    result = resolver.resolve(players, starting_core_players=20)
-
-    assert result.living_core_players == 9
-    assert result.check_activated is True
-    assert result.mafia_ratio_met is False
-    assert result.outcome == VictoryOutcome.CONTINUE
-
-
-def test_exact_three_to_one_ratio_means_mafia_win():
-    resolver = VictoryResolver()
-
-    players = [
-        mafia("m1"),
-        villager("v1"),
-        villager("v2"),
-        villager("v3"),
-    ]
-
-    result = resolver.resolve(players, starting_core_players=20)
-
-    assert result.living_mafia == 1
-    assert result.living_villagers == 3
-    assert result.mafia_ratio_met is True
-    assert result.outcome == VictoryOutcome.MAFIA_WIN
-
-
-def test_below_three_to_one_ratio_means_mafia_win():
+def test_mafia_does_not_win_when_mafia_are_outnumbered_except_exact_one_to_three():
     resolver = VictoryResolver()
 
     players = [
@@ -179,187 +85,121 @@ def test_below_three_to_one_ratio_means_mafia_win():
 
     assert result.living_mafia == 2
     assert result.living_villagers == 5
-    assert result.mafia_ratio_met is True
-    assert result.outcome == VictoryOutcome.MAFIA_WIN
-
-
-def test_above_three_to_one_ratio_continues():
-    resolver = VictoryResolver()
-
-    players = [
-        mafia("m1"),
-        villager("v1"),
-        villager("v2"),
-        villager("v3"),
-        villager("v4"),
-    ]
-
-    result = resolver.resolve(players, starting_core_players=20)
-
-    assert result.living_mafia == 1
-    assert result.living_villagers == 4
     assert result.mafia_ratio_met is False
     assert result.outcome == VictoryOutcome.CONTINUE
 
 
-def test_small_game_activates_at_seven_or_fewer():
+def test_mafia_wins_when_mafia_equal_villagers():
     resolver = VictoryResolver()
 
-    players = [
-        mafia("m1"),
-        villager("v1"),
-        villager("v2"),
-        villager("v3"),
-        villager("v4"),
-        villager("v5"),
-        villager("v6"),
-    ]
-
-    result = resolver.resolve(players, starting_core_players=13)
-
-    assert result.living_core_players == 7
-    assert result.activation_threshold == 7
-    assert result.check_activated is True
-
-
-def test_small_game_does_not_activate_above_seven():
-    resolver = VictoryResolver()
-
-    players = [
-        mafia("m1"),
-        mafia("m2"),
-        villager("v1"),
-        villager("v2"),
-        villager("v3"),
-        villager("v4"),
-        villager("v5"),
-        villager("v6"),
-    ]
-
-    result = resolver.resolve(players, starting_core_players=13)
-
-    assert result.living_core_players == 8
-    assert result.activation_threshold == 7
-    assert result.check_activated is False
-    assert result.outcome == VictoryOutcome.CONTINUE
-
-
-def test_starting_core_fourteen_uses_ten_threshold():
-    resolver = VictoryResolver()
-
-    players = [
-        mafia("m1"),
-        mafia("m2"),
-        villager("v1"),
-        villager("v2"),
-        villager("v3"),
-        villager("v4"),
-        villager("v5"),
-        villager("v6"),
-    ]
-
-    result = resolver.resolve(players, starting_core_players=14)
-
-    assert result.living_core_players == 8
-    assert result.activation_threshold == 10
-    assert result.check_activated is True
-
-
-def test_don_counts_as_two_effective_mafia():
-    resolver = VictoryResolver()
-
-    players = [
-        mafia("don", value=2),
-        villager("v1"),
-        villager("v2"),
-        villager("v3"),
-        villager("v4"),
-        villager("v5"),
-        villager("v6"),
-    ]
+    players = [mafia("m1"), mafia("m2"), villager("v1"), villager("v2")]
 
     result = resolver.resolve(players, starting_core_players=20)
 
-    assert result.living_mafia == 2
-    assert result.living_villagers == 6
-    assert result.living_core_players == 8
     assert result.mafia_ratio_met is True
     assert result.outcome == VictoryOutcome.MAFIA_WIN
 
 
-def test_neutrals_are_excluded_from_core_count():
+def test_mafia_wins_when_mafia_outnumber_villagers():
     resolver = VictoryResolver()
 
-    players = [
-        mafia("m1"),
-        villager("v1"),
-        villager("v2"),
-        villager("v3"),
-        neutral("n1"),
-        neutral("n2"),
-        neutral("n3"),
-    ]
+    players = [mafia("m1"), mafia("m2"), mafia("m3"), villager("v1"), villager("v2")]
 
     result = resolver.resolve(players, starting_core_players=20)
 
+    assert result.mafia_ratio_met is True
+    assert result.outcome == VictoryOutcome.MAFIA_WIN
+
+
+def test_exact_one_to_three_ratio_is_the_only_outnumbered_exception():
+    resolver = VictoryResolver()
+
+    result = resolver.resolve(
+        [mafia("m1"), villager("v1"), villager("v2"), villager("v3")],
+        starting_core_players=20,
+    )
+
     assert result.living_mafia == 1
     assert result.living_villagers == 3
+    assert result.mafia_ratio_met is True
+    assert result.outcome == VictoryOutcome.MAFIA_WIN
+
+
+def test_one_to_four_does_not_win():
+    resolver = VictoryResolver()
+
+    result = resolver.resolve(
+        [mafia("m1"), villager("v1"), villager("v2"), villager("v3"), villager("v4")],
+        starting_core_players=20,
+    )
+
+    assert result.mafia_ratio_met is False
+    assert result.outcome == VictoryOutcome.CONTINUE
+
+
+def test_rule_is_not_gated_by_seven_player_threshold():
+    resolver = VictoryResolver()
+
+    result = resolver.resolve(
+        [mafia("m1"), mafia("m2"), villager("v1"), villager("v2")],
+        starting_core_players=20,
+    )
+
+    assert result.living_core_players == 4
+    assert result.outcome == VictoryOutcome.MAFIA_WIN
+    assert result.mafia_ratio_met is True
+
+
+def test_don_effective_value_counts_for_mafia_vs_villagers_rule():
+    resolver = VictoryResolver()
+
+    result = resolver.resolve(
+        [mafia("don", value=2), villager("v1"), villager("v2")],
+        starting_core_players=20,
+    )
+
+    assert result.living_mafia == 2
+    assert result.living_villagers == 2
+    assert result.mafia_ratio_met is True
+    assert result.outcome == VictoryOutcome.MAFIA_WIN
+
+
+def test_neutrals_do_not_count_for_mafia_vs_villagers_rule():
+    resolver = VictoryResolver()
+
+    result = resolver.resolve(
+        [mafia("m1"), villager("v1"), villager("v2"), villager("v3"), neutral("n1"), neutral("n2")],
+        starting_core_players=20,
+    )
+
     assert result.living_core_players == 4
     assert result.outcome == VictoryOutcome.MAFIA_WIN
 
 
-def test_dead_players_are_excluded():
+def test_dead_players_are_excluded_from_mafia_vs_villagers_rule():
     resolver = VictoryResolver()
 
-    players = [
-        mafia("m1"),
-        mafia("m2", alive=False),
-        villager("v1"),
-        villager("v2"),
-        villager("v3"),
-        villager("v4", alive=False),
-    ]
-
-    result = resolver.resolve(players, starting_core_players=20)
+    result = resolver.resolve(
+        [mafia("m1"), mafia("m2", alive=False), villager("v1"), villager("v2"), villager("v3")],
+        starting_core_players=20,
+    )
 
     assert result.living_mafia == 1
     assert result.living_villagers == 3
-    assert result.living_core_players == 4
+    assert result.outcome == VictoryOutcome.MAFIA_WIN
 
 
-def test_removed_players_are_excluded():
+def test_removed_players_are_excluded_from_mafia_vs_villagers_rule():
     resolver = VictoryResolver()
 
-    players = [
-        mafia("m1"),
-        villager("v1"),
-        villager("v2"),
-        villager("v3", in_game=False),
-    ]
-
-    result = resolver.resolve(players, starting_core_players=20)
+    result = resolver.resolve(
+        [mafia("m1"), villager("v1"), villager("v2"), villager("v3", in_game=False)],
+        starting_core_players=20,
+    )
 
     assert result.living_mafia == 1
     assert result.living_villagers == 2
-    assert result.living_core_players == 3
-
-
-def test_mafia_ratio_is_not_checked_before_activation():
-    resolver = VictoryResolver()
-
-    players = [
-        mafia("m1"),
-        villager("v1"),
-        villager("v2"),
-        villager("v3"),
-    ]
-
-    result = resolver.resolve(players, starting_core_players=14)
-
-    assert result.living_core_players == 4
-    assert result.activation_threshold == 10
-    assert result.check_activated is True
-    assert result.outcome == VictoryOutcome.MAFIA_WIN
+    assert result.outcome == VictoryOutcome.CONTINUE
 
 
 def test_duplicate_player_ids_are_rejected():
@@ -412,9 +252,12 @@ def test_mafia_must_have_positive_effective_value():
         resolver.resolve([player], starting_core_players=10)
 
 
-def test_current_players_cannot_exceed_starting_core():
+def test_current_core_can_exceed_starting_baseline_after_transformation():
     resolver = VictoryResolver()
 
+    # The starting core is a setup baseline, not a permanent population cap.
+    # Role conversion/transformation mechanics may legitimately increase the
+    # number of current Mafia/Villager-aligned players.
     players = [
         mafia("m1"),
         villager("v1"),
@@ -422,8 +265,47 @@ def test_current_players_cannot_exceed_starting_core():
         villager("v3"),
     ]
 
-    with pytest.raises(VictoryResolutionError):
-        resolver.resolve(players, starting_core_players=3)
+    evaluation = resolver.resolve(players, starting_core_players=3)
+
+    assert evaluation.outcome == VictoryOutcome.MAFIA_WIN
+
+
+def test_converter_transformation_does_not_redefine_starting_core_baseline():
+    resolver = VictoryResolver()
+
+    # Setup baseline was three Mafia/Villager players. A Converter can change
+    # alignment/power ownership during play, but the historical baseline used
+    # for victory activation must remain three.
+    players = [
+        mafia("converter"),
+        mafia("m1"),
+        villager("v1"),
+        villager("v2"),
+    ]
+
+    evaluation = resolver.resolve(players, starting_core_players=3)
+
+    assert evaluation.living_core_players == 4
+    assert evaluation.activation_threshold == 7
+
+
+def test_thorne_transformation_does_not_redefine_starting_core_baseline():
+    resolver = VictoryResolver()
+
+    # Thorne may adopt the target's role/alignment after a successful kill.
+    # The setup baseline remains historical metadata rather than a current
+    # Mafia/Villager population cap.
+    players = [
+        mafia("m1"),
+        villager("v1"),
+        villager("v2"),
+        villager("v3"),
+    ]
+
+    evaluation = resolver.resolve(players, starting_core_players=3)
+
+    assert evaluation.living_core_players == 4
+    assert evaluation.activation_threshold == 7
 
 
 def test_zero_starting_core_is_rejected():

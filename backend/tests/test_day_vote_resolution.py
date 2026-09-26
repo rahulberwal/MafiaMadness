@@ -7,6 +7,7 @@ from app.engine.day_vote_resolution import (
     resolve_top_group_vote,
     resolve_final_vote,
     resolve_tie_break,
+    apply_survivor_replacement,
 )
 
 
@@ -36,8 +37,64 @@ def expect_error(name, function):
         print(name, "FAIL - expected DayVoteResolutionError")
 
 
+
+
+def test_top_group_includes_top_two_positions_and_boundary_ties():
+    result = resolve_top_group_vote(
+        players,
+        [
+            DayVoteSubmission("v1", "v2"),
+            DayVoteSubmission("v2", "v2"),
+            DayVoteSubmission("v3", "v3"),
+            DayVoteSubmission("v4", "v4"),
+        ],
+    )
+
+    assert result.top_group_ids == ("v2", "v3", "v4")
+
+
+def test_top_group_unique_first_and_unique_second_returns_two():
+    result = resolve_top_group_vote(
+        players,
+        [
+            DayVoteSubmission("v1", "v2"),
+            DayVoteSubmission("v2", "v2"),
+            DayVoteSubmission("v3", "v2"),
+            DayVoteSubmission("v4", "v3"),
+        ],
+    )
+
+    assert result.top_group_ids == ("v2", "v3")
+
+
+def test_top_group_excludes_zero_vote_players_from_boundary():
+    result = resolve_top_group_vote(
+        players,
+        [
+            DayVoteSubmission("v1", "v2"),
+            DayVoteSubmission("v2", "v3"),
+        ],
+    )
+
+    assert result.top_group_ids == ("v2", "v3")
+
+
+def test_top_group_honors_configured_size_and_boundary_ties():
+    result = resolve_top_group_vote(
+        players,
+        [
+            DayVoteSubmission("v1", "v2"),
+            DayVoteSubmission("v2", "v2"),
+            DayVoteSubmission("v3", "v3"),
+            DayVoteSubmission("v4", "v4"),
+        ],
+        top_group_size=2,
+    )
+
+    assert result.top_group_ids == ("v2", "v3", "v4")
+
 # ---------------------------------------------------------
-# 1. Unique highest vote -> one Top Group player
+# 1. Unique highest vote still includes everyone at the second position
 # ---------------------------------------------------------
 
 result = resolve_top_group_vote(
@@ -53,7 +110,7 @@ result = resolve_top_group_vote(
 check(
     "top_group_unique_highest",
     result.stage == DayVoteStage.TOP_GROUP
-    and result.top_group_ids == ("v2",)
+    and result.top_group_ids == ("v2", "v3", "v4")
     and result.vote_counts["v2"] == 2,
 )
 
@@ -93,7 +150,7 @@ result = resolve_top_group_vote(
 
 check(
     "missing_votes_ignored",
-    result.top_group_ids == ("v2",)
+    result.top_group_ids == ("v1", "v2", "v3", "v4")
     and result.vote_counts["v2"] == 1,
 )
 
@@ -216,7 +273,7 @@ result = resolve_top_group_vote(
 check(
     "pollster_two_player_restriction",
     result.legal_candidate_ids == ("v2", "v4")
-    and result.top_group_ids == ("v2",),
+    and result.top_group_ids == ("v2", "v4"),
 )
 
 
@@ -344,4 +401,36 @@ expect_error(
 )
 
 
+# ---------------------------------------------------------
+# 17. Tie-break with no votes -> complete, no elimination
+# ---------------------------------------------------------
+
+result = resolve_tie_break(
+    players,
+    [],
+    ("v2", "v3"),
+)
+
+check(
+    "tie_break_zero_votes_completes_without_elimination",
+    result.complete is True
+    and set(result.tied_ids) == set()
+    and set(result.elimination_ids) == set(),
+)
+
+
 print("Day vote core tests completed.")
+
+def test_survivor_replacement_allows_self_and_any_living_player():
+    players = {
+        "p1": DayVotePlayer("p1", True, True, "survivor"),
+        "p2": DayVotePlayer("p2", True, True, "normal_villager"),
+        "p3": DayVotePlayer("p3", True, True, "normal_villager"),
+    }
+    result = apply_survivor_replacement(
+        players=players,
+        top_group_ids=("p1", "p2"),
+        survivor_id="p1",
+        replacement_id="p1",
+    )
+    assert result.final_candidate_ids == ("p1", "p2")

@@ -530,6 +530,28 @@ def test_round_zero_disables_all_powers_without_consuming_uses():
     print("round_zero_disables_all_powers_without_consuming_uses PASS")
 
 
+def test_start_round_zero_night_reenables_powers_without_consuming_uses():
+    state = make_role_setup_state()
+    role_config = load_role_configuration()
+    power_config = load_power_configuration()
+    assignment_result = make_role_assignment_result()
+
+    orchestrator = GameOrchestrator(state)
+    orchestrator.setup_roles_and_start_round_zero(
+        assignment_result=assignment_result,
+        role_config=role_config,
+        power_config=power_config,
+    )
+
+    before = state.players["p2"].powers["dead_role_request"]["uses_remaining"]
+    result = orchestrator.start_night()
+
+    assert result.new_phase == GamePhase.NIGHT
+    assert result.new_round_number == 0
+    assert state.players["p2"].powers["dead_role_request"]["enabled"] is True
+    assert state.players["p2"].powers["dead_role_request"]["uses_remaining"] == before
+
+
 def test_role_setup_preserves_player_identity_and_seats():
     state = make_role_setup_state()
     role_config = load_role_configuration()
@@ -738,9 +760,9 @@ def test_don_counts_as_two_effective_mafia():
 
     assert result.evaluation.living_mafia == 2
     assert result.evaluation.living_villagers == 5
-    assert result.evaluation.mafia_ratio_met is True
-    assert result.evaluation.outcome == VictoryOutcome.MAFIA_WIN
-    assert state.phase_state.phase == GamePhase.GAME_OVER
+    assert result.evaluation.mafia_ratio_met is False
+    assert result.evaluation.outcome == VictoryOutcome.CONTINUE
+    assert state.phase_state.phase == GamePhase.DAY
 
     print("don_counts_as_two_effective_mafia PASS")
 

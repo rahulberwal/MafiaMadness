@@ -72,19 +72,16 @@ def _validate_player(player: VictoryPlayer) -> None:
 
 def _activation_threshold(starting_core_players: int) -> int:
     """
-    Determine when the small-game victory checker becomes active.
+    Determine when the victory checker becomes active.
 
-    Starting core > 13  -> activate at 10 or fewer.
-    Starting core <= 13 -> activate at 7 or fewer.
+    The legacy activation threshold is retained as a response-field
+    compatibility value only. It no longer gates the Mafia win rule.
     """
 
     if starting_core_players <= 0:
         raise VictoryResolutionError(
             "Starting core player count must be positive."
         )
-
-    if starting_core_players > 13:
-        return 10
 
     return 7
 
@@ -100,11 +97,17 @@ def evaluate_victory(
 
     Villagers win when all effective Mafia are gone.
 
-    Mafia wins when living Villagers are less than or equal to
-    three times the effective living Mafia.
+    Mafia wins only when either of these conditions is true:
 
-    The ratio check is activated only when the remaining
-    Mafia + Villager core reaches the configured threshold.
+    1. Effective living Mafia count is greater than or equal to the
+       living Villager count.
+    2. There is exactly 1 effective living Mafia and exactly 3 living
+       Villagers (the explicit 1:3 exception).
+
+    The legacy seven-player activation field is retained for API
+    compatibility, but it does not gate the Mafia win decision.
+    Transformations and conversions may legitimately change the current
+    core population.
     """
 
     if starting_core_players <= 0:
@@ -125,24 +128,6 @@ def evaluate_victory(
             )
 
         seen_ids.add(player.player_id)
-
-    starting_mafia_count = sum(
-        1
-        for player in normalized_players
-        if player.alignment == "MAFIA"
-    )
-
-    starting_villager_count = sum(
-        1
-        for player in normalized_players
-        if player.alignment == "VILLAGER"
-    )
-
-    if starting_mafia_count + starting_villager_count > starting_core_players:
-        raise VictoryResolutionError(
-            "Current Mafia/Villager count cannot exceed "
-            "the declared starting core player count."
-        )
 
     living_mafia = sum(
         player.effective_mafia_value
@@ -170,7 +155,9 @@ def evaluate_victory(
         starting_core_players
     )
 
-    check_activated = living_core_players <= activation_threshold
+    # Kept as a compatibility/status field. The Mafia win rule itself
+    # is no longer gated by the historical seven-player threshold.
+    check_activated = True
 
     all_mafia_eliminated = living_mafia == 0
 
@@ -187,8 +174,8 @@ def evaluate_victory(
         )
 
     mafia_ratio_met = (
-        check_activated
-        and living_villagers <= 3 * living_mafia
+        living_mafia >= living_villagers
+        or (living_mafia == 1 and living_villagers == 3)
     )
 
     if mafia_ratio_met:

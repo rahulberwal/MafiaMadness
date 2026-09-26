@@ -40,6 +40,7 @@ class DeathResolutionPlayer:
     statuses: dict[str, Any] = field(default_factory=dict)
     powers: dict[str, dict[str, Any]] = field(default_factory=dict)
     role_history: list[dict[str, Any]] = field(default_factory=list)
+    action_history: list[dict[str, Any]] = field(default_factory=list)
     death_info: dict[str, Any] | None = None
 
 
@@ -393,6 +394,19 @@ class DeathResolver:
                         converter_choices=converter_choices,
                     )
                 )
+
+                # Some role triggers (Jester/Rogue) can survive a death
+                # attempt and transform instead. Such a trigger explicitly
+                # restores the victim before the queue continues.
+                if player.alive:
+                    updated_players[victim_id].death_info = None
+                    processed_deaths.discard(victim_id)
+                    queue.state.finalized = [
+                        finalized
+                        for finalized in queue.state.finalized
+                        if finalized.victim_id != victim_id
+                    ]
+                    queue.state.finalized_victims.discard(victim_id)
 
         queue_result: DeathQueueResult = DeathQueueResult(
             finalized_deaths=tuple(queue.state.finalized),

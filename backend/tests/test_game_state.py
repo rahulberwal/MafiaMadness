@@ -1,3 +1,4 @@
+from app.engine.phase_transition import GamePhase
 from app.engine.game_state import (
     DayVoteState,
     GameStateError,
@@ -12,6 +13,7 @@ from app.engine.game_state import (
     mark_player_resurrected,
     set_phase_state,
     set_starting_core_players,
+    validate_runtime_game_state,
 )
 
 
@@ -354,3 +356,47 @@ def run_all_tests():
 
 if __name__ == "__main__":
     run_all_tests()
+
+def test_starting_core_is_setup_baseline_not_current_core_cap():
+    state = RuntimeGameState(
+        game_id="g1",
+        room_code="ROOM1",
+        phase_state=PhaseState(phase=GamePhase.DAY, round_number=1),
+        mode="normal",
+        ruleset_version="1.0.0",
+        role_config_version="1.0.0",
+        mode_version="1.0.0",
+        starting_core_players=3,
+    )
+    players = [
+        RuntimePlayerState(
+            player_id="m1", display_name="Mafia 1", seat=1,
+            original_role="godfather", current_role="godfather",
+            original_alignment="MAFIA", current_alignment="MAFIA",
+            team="GROUP_MAFIA",
+        ),
+        RuntimePlayerState(
+            player_id="m2", display_name="Mafia 2", seat=2,
+            original_role="normal_mafia", current_role="normal_mafia",
+            original_alignment="MAFIA", current_alignment="MAFIA",
+            team="GROUP_MAFIA",
+        ),
+        RuntimePlayerState(
+            player_id="v1", display_name="Villager 1", seat=3,
+            original_role="normal_villager", current_role="normal_villager",
+            original_alignment="VILLAGER", current_alignment="VILLAGER",
+            team="VILLAGER",
+        ),
+        RuntimePlayerState(
+            player_id="v2", display_name="Villager 2", seat=4,
+            original_role="normal_villager", current_role="normal_villager",
+            original_alignment="VILLAGER", current_alignment="VILLAGER",
+            team="VILLAGER",
+        ),
+    ]
+    for player in players:
+        state.players[player.player_id] = player
+
+    # A transformation/conversion may legitimately increase the current
+    # Mafia/Villager core above the historical setup baseline.
+    validate_runtime_game_state(state)

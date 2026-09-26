@@ -23,6 +23,7 @@ class Team(str, Enum):
 
 class ActionKind(str, Enum):
     NIGHT_POWER = "NIGHT_POWER"
+    DAY_POWER = "DAY_POWER"
     GROUP_MAFIA_KILL = "GROUP_MAFIA_KILL"
     DAY_VOTE = "DAY_VOTE"
     KING_ELIMINATION = "KING_ELIMINATION"
@@ -36,6 +37,7 @@ class DeathCause(str, Enum):
     SUICIDE_BOMBER = "SUICIDE_BOMBER"
     DEATH_TRIGGER = "DEATH_TRIGGER"
     AUTOMATIC = "AUTOMATIC"
+    SACRIFICE = "SACRIFICE"
 
 
 class ResolutionOutcome(str, Enum):

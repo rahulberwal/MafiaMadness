@@ -18,6 +18,7 @@ from app.models.event_types import (
     PLAYER_JOINED,
     PLAYER_LEFT,
     PLAYER_KILLED,
+    PLAYER_ELIMINATED,
     PLAYER_RESURRECTED,
     PLAYER_TRANSFORMED,
     ROLE_ASSIGNED,
@@ -28,6 +29,10 @@ from app.models.event_types import (
 )
 from app.models.game import Game, GameStatus
 from app.models.game_player import GamePlayer
+from app.services.runtime_state_serialization import (
+    serialize_day_vote_state,
+    serialize_paused_from,
+)
 
 
 class GamePersistenceError(Exception):
@@ -125,6 +130,10 @@ class GamePersistence:
         game.mode_version = state.mode_version
         game.max_players = state.max_players
         game.god_player_id = state.god_player_id
+        game.starting_core_players = state.starting_core_players
+        game.paused_from = serialize_paused_from(state.phase_state)
+        game.day_vote_state = serialize_day_vote_state(state.day_vote_state)
+        game.runtime_metadata = _copy_json(state.metadata)
 
         if state.phase_state.phase != GamePhase.LOBBY:
             if game.started_at is None:
@@ -168,8 +177,11 @@ class GamePersistence:
         persisted.statuses = _copy_json(player.statuses)
         persisted.powers = _copy_json(player.powers)
         persisted.role_history = _copy_json(player.role_history)
+        persisted.action_history = _copy_json(player.action_history)
         persisted.death_info = _copy_json(player.death_info)
         persisted.connection_state = player.connection_state
+        persisted.participant_type = player.participant_type
+        persisted.player_metadata = _copy_json(player.metadata)
 
         if not player.in_game and persisted.left_at is None:
             persisted.left_at = _utc_now()
@@ -479,6 +491,23 @@ class GamePersistence:
             event_type=ROLE_ASSIGNED,
             target_id=player_id,
             data={"role_id": role_id},
+        )
+
+    def record_player_eliminated(
+        self,
+        state: RuntimeGameState,
+        player_id: str,
+        elimination_reason: str = "DAY_VOTE",
+        actor_id: str | None = None,
+    ) -> GameEvent:
+        """Record a completed daytime elimination separately from night kills."""
+
+        return self.append_event(
+            state=state,
+            event_type=PLAYER_ELIMINATED,
+            actor_id=actor_id,
+            target_id=player_id,
+            data={"elimination_reason": elimination_reason},
         )
 
     def record_player_killed(

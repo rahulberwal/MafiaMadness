@@ -1,3 +1,5 @@
+import pytest
+
 from app.config import load_game_rules, load_role_configuration
 from app.engine.role_assignment import (
     AssignedRole,
@@ -5,28 +7,8 @@ from app.engine.role_assignment import (
     validate_manual_role_assignment,
 )
 
-
 config = load_role_configuration()
 rules = load_game_rules()
-
-
-def run_test(name, assignments, mode, player_ids):
-    try:
-        validate_manual_role_assignment(
-            assignments=assignments,
-            config=config,
-            rules=rules,
-            mode=mode,
-            player_ids=player_ids,
-        )
-
-        print(f"FAIL - {name}: assignment was accepted")
-        return False
-
-    except RoleAssignmentError as exc:
-        print(f"PASS - {name}: {exc}")
-        return True
-
 
 tests = [
     (
@@ -214,19 +196,13 @@ tests = [
 ]
 
 
-passed = 0
-
-print("Running manual role assignment negative tests...")
-print()
-
-for name, assignments, mode, player_ids in tests:
-    if run_test(name, assignments, mode, player_ids):
-        passed += 1
-
-print()
-print(f"Passed: {passed} / {len(tests)}")
-
-if passed != len(tests):
-    raise SystemExit(1)
-
-print("All negative tests passed.")
+@pytest.mark.parametrize("name, assignments, mode, player_ids", tests)
+def test_manual_role_assignment_rejects_invalid_cases(name, assignments, mode, player_ids):
+    with pytest.raises(RoleAssignmentError):
+        validate_manual_role_assignment(
+            assignments=assignments,
+            config=config,
+            rules=rules,
+            mode=mode,
+            player_ids=player_ids,
+        )

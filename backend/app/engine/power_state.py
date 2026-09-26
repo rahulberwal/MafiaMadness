@@ -374,6 +374,21 @@ def disable_all_powers(
     return new_power_state
 
 
+def enable_all_powers(
+    power_state: dict[str, dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """Enable every power without changing its usage state."""
+
+    validate_power_state(power_state)
+
+    new_power_state = deepcopy(power_state)
+
+    for power in new_power_state.values():
+        power["enabled"] = True
+
+    return new_power_state
+
+
 def get_power_uses_remaining(
     power_state: dict[str, dict[str, Any]],
     power_id: str,

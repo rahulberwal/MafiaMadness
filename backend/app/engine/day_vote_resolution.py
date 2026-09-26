@@ -378,18 +378,26 @@ def resolve_top_group_vote(
     players: dict[str, DayVotePlayer],
     submissions: Iterable[DayVoteSubmission],
     candidate_state: DayVoteCandidateState | None = None,
+    top_group_size: int = 2,
 ) -> TopGroupResult:
     """
     Resolve the initial TOP_GROUP vote.
 
-    The normal Top Group consists of every legal candidate tied at the
-    highest vote count.
+    The normal Top Group contains the top two vote positions, including
+    every legal candidate tied at the boundary of the second position.
+
+    This means the Top Group normally contains at least two candidates
+    when at least two legal candidates exist. If multiple candidates tie
+    for the second-highest distinct vote count, all of them are included.
 
     If there are no submitted votes, the stage is still considered
     resolved with an empty Top Group.
     """
 
     _validate_players(players)
+
+    if top_group_size <= 0:
+        raise DayVoteResolutionError("Top Group size must be greater than zero.")
 
     if candidate_state is None:
         candidate_state = DayVoteCandidateState()
@@ -424,7 +432,31 @@ def resolve_top_group_vote(
             complete=True,
         )
 
-    top_group_ids = _maximum_vote_ids(vote_counts)
+    # Rank only candidates that actually received a vote. Zero-vote players
+    # must never enter the Top Group merely because there are enough distinct
+    # vote counts to create a zero-valued boundary. The configured Top Group
+    # size is a number of vote positions, with ties at the boundary included.
+    positive_candidates = tuple(
+        candidate_id
+        for candidate_id in legal_candidates
+        if vote_counts[candidate_id] > 0
+    )
+
+    if len(positive_candidates) <= top_group_size:
+        top_group_ids = positive_candidates
+    else:
+        ranked_counts = sorted(
+            {vote_counts[candidate_id] for candidate_id in positive_candidates},
+            reverse=True,
+        )
+        boundary_index = min(top_group_size, len(ranked_counts)) - 1
+        boundary_count = ranked_counts[boundary_index]
+        top_group_ids = tuple(
+            candidate_id
+            for candidate_id in legal_candidates
+            if vote_counts[candidate_id] >= boundary_count
+            and vote_counts[candidate_id] > 0
+        )
 
     return TopGroupResult(
         stage=DayVoteStage.TOP_GROUP,
@@ -447,22 +479,15 @@ def apply_survivor_replacement(
 
     The Survivor must already be in the Top Group.
 
-    The replacement must be living/in-game and must be a legal normal
-    daytime candidate. Lawyer protection therefore prevents a protected
-    player from becoming the replacement.
+    The replacement must be any living/in-game player. The Survivor may
+    also select themselves; this simply leaves their Final-vote slot
+    unchanged and still consumes the one-time replacement power.
     """
 
     _validate_players(players)
 
     if candidate_state is None:
         candidate_state = DayVoteCandidateState()
-
-    legal_candidates = set(
-        get_legal_normal_candidates(
-            players=players,
-            candidate_state=candidate_state,
-        )
-    )
 
     original_candidates = _ordered_unique(top_group_ids)
 
@@ -488,11 +513,6 @@ def apply_survivor_replacement(
             "A dead or removed Survivor cannot use replacement."
         )
 
-    if replacement_id == survivor_id:
-        raise DayVoteResolutionError(
-            "Survivor replacement must select another player."
-        )
-
     replacement = players.get(replacement_id)
 
     if replacement is None:
@@ -504,12 +524,6 @@ def apply_survivor_replacement(
         raise DayVoteResolutionError(
             "Survivor replacement must be a living player "
             "still in the game."
-        )
-
-    if replacement_id not in legal_candidates:
-        raise DayVoteResolutionError(
-            f"Replacement player '{replacement_id}' is not a legal "
-            "normal-vote candidate."
         )
 
     final_candidates = tuple(
@@ -626,6 +640,8 @@ def resolve_tie_break(
     A unique highest vote eliminates that player.
 
     If the tie persists, every remaining tied candidate is eliminated.
+
+    If no votes are submitted, the Tie-Break resolves with no elimination.
     """
 
     _validate_players(players)
@@ -717,11 +733,13 @@ class DayVoteResolver:
         players: dict[str, DayVotePlayer],
         submissions: Iterable[DayVoteSubmission],
         candidate_state: DayVoteCandidateState | None = None,
+        top_group_size: int = 2,
     ) -> TopGroupResult:
         return resolve_top_group_vote(
             players=players,
             submissions=submissions,
             candidate_state=candidate_state,
+            top_group_size=top_group_size,
         )
 
     def apply_survivor_replacement(

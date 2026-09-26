@@ -51,9 +51,11 @@ class RuntimePlayerState:
     statuses: list | dict | None = None
     powers: dict | None = None
     role_history: list | None = None
+    action_history: list | None = None
     death_info: dict | None = None
 
     connection_state: str = "CONNECTED"
+    participant_type: str = "PLAYER"
 
     metadata: dict[str, Any] = field(default_factory=dict)
 
@@ -342,6 +344,31 @@ def mark_player_resurrected(
 
     player.alive = True
     player.death_info = None
+
+
+def record_round_deaths(
+    state: RuntimeGameState,
+    *,
+    round_number: int,
+    deaths: list[dict[str, Any]] | tuple[dict[str, Any], ...],
+) -> None:
+    """Record immutable round-scoped death snapshots for public morning mechanics."""
+    if not isinstance(deaths, (list, tuple)):
+        raise GameStateError("Round deaths must be supplied as a list or tuple.")
+
+    round_deaths = state.metadata.setdefault("round_deaths", {})
+    if not isinstance(round_deaths, dict):
+        raise GameStateError("Runtime round-death metadata is invalid.")
+
+    key = str(round_number)
+    existing = round_deaths.setdefault(key, [])
+    if not isinstance(existing, list):
+        raise GameStateError("Runtime round-death list is invalid.")
+
+    for death in deaths:
+        if not isinstance(death, dict):
+            raise GameStateError("Round-death entries must be dictionaries.")
+        existing.append(dict(death))
 
 
 def set_phase_state(

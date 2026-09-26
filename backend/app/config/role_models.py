@@ -1,5 +1,7 @@
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.config.power_models import PowerUsage
+
 
 class RoleDefinition(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -12,6 +14,7 @@ class RoleDefinition(BaseModel):
     unique: bool
     active_powers: list[str] = Field(default_factory=list)
     passive_powers: list[str] = Field(default_factory=list)
+    power_usage_overrides: dict[str, PowerUsage] = Field(default_factory=dict)
 
 
 class StandardModeRoles(BaseModel):

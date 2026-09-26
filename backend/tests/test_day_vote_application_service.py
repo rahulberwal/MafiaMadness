@@ -67,10 +67,24 @@ def make_state(*, phase: GamePhase = GamePhase.DAY) -> RuntimeGameState:
 
 
 def make_service(state: RuntimeGameState) -> DayVoteApplicationService:
+    session = MagicMock()
     return DayVoteApplicationService(
-        session=MagicMock(),
+        session=session,
         state=state,
     )
+
+
+def stub_elimination_persistence(monkeypatch):
+    persistence = MagicMock()
+    persistence.record_player_eliminated.side_effect = lambda state, player_id, elimination_reason="DAY_VOTE", actor_id=None: MagicMock(
+        target_id=player_id,
+        event_type="PLAYER_ELIMINATED",
+    )
+    monkeypatch.setattr(
+        "app.services.day_vote_application_service.GamePersistence",
+        lambda session: persistence,
+    )
+    return persistence
 
 
 def test_start_top_group_initializes_voting_state():
@@ -151,12 +165,32 @@ def test_resolve_top_group_passes_lawyer_and_pollster_state():
         complete=True,
     )
     service.resolver = resolver
+    vote_a = MagicMock(voter_id="p1", target_id="p2")
+    vote_b = MagicMock(voter_id="p2", target_id="p1")
+    query = MagicMock()
+    query.filter.return_value = query
+    query.all.return_value = [vote_a, vote_b]
+    service.session.query.return_value = query
 
     service.resolve_top_group()
 
     kwargs = resolver.resolve_top_group.call_args.kwargs
     assert kwargs["candidate_state"].lawyer_protected_id == "p3"
     assert kwargs["candidate_state"].pollster_selected_ids == ("p1", "p2")
+
+
+def test_resolve_top_group_rejects_empty_vote_stage():
+    state = make_state()
+    service = make_service(state)
+    service.start_top_group()
+
+    query = MagicMock()
+    query.filter.return_value = query
+    query.all.return_value = []
+    service.session.query.return_value = query
+
+    with pytest.raises(DayVoteApplicationServiceError, match="No Top Group votes"):
+        service.resolve_top_group()
 
 
 def test_resolve_top_group_rejects_wrong_round_state():
@@ -376,6 +410,28 @@ def test_resolve_tie_break_preserves_persistent_tie_result():
     assert state.day_vote_state.active_stage is None
 
 
+def test_resolve_tie_break_zero_votes_completes_without_elimination():
+    state = make_state()
+    service = make_service(state)
+
+    state.day_vote_state.round_number = 0
+    state.day_vote_state.active_stage = DayVoteStage.TIE_BREAK.value
+    state.day_vote_state.tie_break_candidate_ids = ("p1", "p2")
+
+    query = MagicMock()
+    query.filter.return_value = query
+    query.all.return_value = []
+    service.session.query.return_value = query
+
+    response = service.resolve_tie_break()
+
+    assert isinstance(response.result, TieBreakResult)
+    assert response.result.candidate_ids == ("p1", "p2")
+    assert response.result.elimination_ids == ()
+    assert response.result.complete is True
+    assert state.day_vote_state.active_stage is None
+
+
 def test_resolve_tie_break_requires_active_tie_break_stage():
     state = make_state()
     state.day_vote_state.round_number = 0
@@ -401,7 +457,8 @@ def prepare_tie_break_candidates(state: RuntimeGameState) -> None:
     state.day_vote_state.active_stage = None
 
 
-def test_resolve_eliminations_routes_final_voteout_through_death_resolver():
+def test_resolve_eliminations_routes_final_voteout_through_death_resolver(monkeypatch):
+    stub_elimination_persistence(monkeypatch)
     state = make_state()
     prepare_final_candidates(state)
     service = make_service(state)
@@ -424,7 +481,8 @@ def test_resolve_eliminations_routes_final_voteout_through_death_resolver():
     assert state.players["p1"].alive is True
 
 
-def test_resolve_eliminations_allows_persistent_tie_eliminations():
+def test_resolve_eliminations_allows_persistent_tie_eliminations(monkeypatch):
+    stub_elimination_persistence(monkeypatch)
     state = make_state()
     prepare_tie_break_candidates(state)
     service = make_service(state)
@@ -515,6 +573,18 @@ def prepare_survivor_top_group(state: RuntimeGameState) -> None:
     state.day_vote_state.survivor_replacement_used = False
 
 
+def test_start_final_preserves_survivor_replacement():
+    state = make_state()
+    prepare_survivor_top_group(state)
+    state.day_vote_state.final_candidate_ids = ("p3", "p2")
+    service = make_service(state)
+
+    response = service.start_final()
+
+    assert response.stage == DayVoteStage.FINAL
+    assert state.day_vote_state.final_candidate_ids == ("p3", "p2")
+
+
 def test_apply_survivor_replacement_updates_final_candidates():
     state = make_state()
     prepare_survivor_top_group(state)
@@ -556,6 +626,18 @@ def test_apply_survivor_replacement_passes_candidate_state_to_resolver():
     assert kwargs["top_group_ids"] == ("p1", "p2")
     assert kwargs["candidate_state"].lawyer_protected_id == "p3"
     assert kwargs["candidate_state"].pollster_selected_ids == ("p1", "p2")
+
+
+def test_apply_survivor_replacement_allows_survivor_to_select_self():
+    state = make_state()
+    prepare_survivor_top_group(state)
+    service = make_service(state)
+
+    response = service.apply_survivor_replacement("p1", "p1")
+
+    assert response.result.replacement_id == "p1"
+    assert response.result.final_candidate_ids == ("p1", "p2")
+    assert state.day_vote_state.survivor_replacement_used is True
 
 
 def test_apply_survivor_replacement_rejects_second_use():
@@ -609,7 +691,8 @@ def test_apply_survivor_replacement_wraps_resolver_validation_error():
         service.apply_survivor_replacement("p2", "p3")
 
 
-def test_complete_day_vote_processes_final_eliminations_and_clears_state():
+def test_complete_day_vote_processes_final_eliminations_and_clears_state(monkeypatch):
+    stub_elimination_persistence(monkeypatch)
     state = make_state()
     prepare_final_candidates(state)
     state.day_vote_state.top_group_ids = ("p1", "p2")
@@ -643,10 +726,12 @@ def test_complete_day_vote_processes_final_eliminations_and_clears_state():
     assert state.day_vote_state.lawyer_protected_id is None
     assert state.day_vote_state.pollster_selected_ids is None
     assert state.day_vote_state.survivor_id is None
-    assert state.day_vote_state.survivor_replacement_used is False
+    # Survivor replacement is once per game, so the consumed flag survives day cleanup.
+    assert state.day_vote_state.survivor_replacement_used is True
 
 
-def test_complete_day_vote_processes_tie_break_eliminations_and_clears_state():
+def test_complete_day_vote_processes_tie_break_eliminations_and_clears_state(monkeypatch):
+    stub_elimination_persistence(monkeypatch)
     state = make_state()
     state.day_vote_state.round_number = 0
     state.day_vote_state.tie_break_candidate_ids = ("p1", "p2")

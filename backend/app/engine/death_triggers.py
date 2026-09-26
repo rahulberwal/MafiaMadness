@@ -1,3 +1,4 @@
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -54,6 +55,7 @@ QUALIFYING_CONVERTER_KILL_POWERS = {
     "jack_kill",
     "sergeant_kill",
     "crusader_kill",
+    "gun_kill",
 }
 
 
@@ -686,49 +688,29 @@ def _granny_trigger(
     """
     Implement Granny's nighttime retaliation rule.
 
-    Locked rules:
-
-    - Successful nighttime solo kill against Granny:
-      Granny dies and applicable solo killer(s) die.
-    - Successful Group Mafia kill against Granny:
-      one Group Mafia member is internally sacrificed.
-    - Protected/no actual kill:
-      no Granny retaliation.
-    - King elimination:
-      no Granny retaliation.
-    - Suicide Bomber:
-      no Granny retaliation because it is a daytime kill.
+    A single finalized death can contain multiple simultaneous killers.
+    Group Mafia attacks cause an internal Group Mafia sacrifice, while
+    every applicable solo nighttime killer also dies. King, Suicide
+    Bomber, protected/no-kill, and non-night deaths do not trigger this
+    retaliation.
     """
-
     granny_entry = _get_granny(context.players)
 
     if granny_entry is None:
-        return TriggerResult(
-            triggered=False,
-            message="No Granny is present.",
-        )
+        return TriggerResult(triggered=False, message="No Granny is present.")
 
     granny_id, _ = granny_entry
 
     if death.victim_id != granny_id:
-        return TriggerResult(
-            triggered=False,
-            message="Death did not affect Granny.",
-        )
+        return TriggerResult(triggered=False, message="Death did not affect Granny.")
 
     if death.prevented:
-        return TriggerResult(
-            triggered=False,
-            message="Granny's death was prevented.",
-        )
+        return TriggerResult(triggered=False, message="Granny's death was prevented.")
 
     if death.cause != DeathCause.NIGHT_KILL:
         return TriggerResult(
             triggered=False,
-            message=(
-                "This death cause does not trigger "
-                "Granny retaliation."
-            ),
+            message="This death cause does not trigger Granny retaliation.",
         )
 
     if not death.successful_kill:
@@ -737,132 +719,113 @@ def _granny_trigger(
             message="No successful nighttime kill occurred.",
         )
 
-    source_entry = _get_primary_source(
-        death=death,
-        players=context.players,
+    source_ids: list[str] = []
+    if death.primary_source_id is not None:
+        source_ids.append(death.primary_source_id)
+    source_ids.extend(
+        source_id
+        for source_id in death.contributing_source_ids
+        if source_id not in source_ids
     )
 
-    if source_entry is None:
-        return TriggerResult(
-            triggered=False,
-            message="Nighttime kill has no identifiable source.",
-        )
+    sources = [
+        (source_id, context.players.get(source_id))
+        for source_id in source_ids
+        if source_id != granny_id
+    ]
 
-    _, primary_source = source_entry
+    has_group_mafia = any(
+        source is not None and _is_group_mafia(source)
+        for _, source in sources
+    )
 
-    # Group Mafia attack:
-    # one Group Mafia member is internally sacrificed.
-    if _is_group_mafia(primary_source):
+    solo_killers = tuple(
+        source_id
+        for source_id, source in sources
+        if source is not None
+        and _is_alive(source)
+        and _is_in_game(source)
+        and not _is_group_mafia(source)
+    )
+
+    effects: list[dict[str, Any]] = []
+    target_ids: list[str] = []
+    modes: list[str] = []
+
+    # A simultaneous Group Mafia attack still causes its separate internal
+    # sacrifice even when a solo killer also attacked Granny.
+    if has_group_mafia:
         group_members = _get_living_group_mafia(
             granny_id=granny_id,
             players=context.players,
         )
-
-        if not group_members:
-            return TriggerResult(
-                triggered=True,
-                effects=(
-                    make_death_trigger_effect(
-                        "GRANNY_GROUP_MAFIA_RETALIATION",
-                        source_id=granny_id,
-                        target_ids=(),
-                        data={
-                            "mode": "GROUP_MAFIA",
-                            "reason": (
-                                "No eligible Group Mafia "
-                                "sacrifice."
-                            ),
-                        },
-                    ),
-                ),
-                message=(
-                    "Granny was killed by Group Mafia, but no "
-                    "living Group Mafia member was available "
-                    "for sacrifice."
-                ),
-            )
-
-        sacrifice_id = group_members[0]
-
-        event = DeathEvent(
-            victim_id=sacrifice_id,
-            cause=DeathCause.DEATH_TRIGGER,
-            primary_source_id=granny_id,
-            contributing_source_ids=(granny_id,),
-            successful_kill=True,
-            prevented=False,
-            metadata={
-                "trigger": "GRANNY",
-                "retaliation": "GROUP_MAFIA_SACRIFICE",
-            },
-        )
-
-        context.death_queue.enqueue(event)
-
-        return TriggerResult(
-            triggered=True,
-            effects=(
+        if group_members:
+            # The sacrifice is a collective decision, not an automatic
+            # first-member selection.  The night resolver records the pending
+            # vote and the God must resolve it before Morning can begin.
+            eligible_ids = tuple(group_members)
+            modes.append("GROUP_MAFIA")
+            effects.append(
                 make_death_trigger_effect(
-                    "GRANNY_GROUP_MAFIA_RETALIATION",
+                    "GRANNY_GROUP_MAFIA_SACRIFICE_PENDING",
                     source_id=granny_id,
-                    target_ids=(sacrifice_id,),
+                    target_ids=eligible_ids,
                     data={
                         "mode": "GROUP_MAFIA",
-                        "reason": (
-                            "One Group Mafia member is "
-                            "sacrificed."
-                        ),
+                        "reason": "Group Mafia must vote for one living member to sacrifice.",
+                        "eligible_ids": list(eligible_ids),
                     },
-                ),
-            ),
-            message=(
-                "Granny triggered Group Mafia "
-                "internal sacrifice."
-            ),
-        )
+                )
+            )
 
-    # Solo killer attack:
-    # Granny and every applicable living solo killer die.
-    solo_killers = _get_living_solo_killers(
-        death=death,
-        players=context.players,
-    )
+    if solo_killers:
+        for killer_id in solo_killers:
+            context.death_queue.enqueue(
+                DeathEvent(
+                    victim_id=killer_id,
+                    cause=DeathCause.DEATH_TRIGGER,
+                    primary_source_id=granny_id,
+                    contributing_source_ids=(granny_id,),
+                    successful_kill=True,
+                    prevented=False,
+                    metadata={
+                        "trigger": "GRANNY",
+                        "retaliation": "SOLO_KILLER_DEATH",
+                    },
+                )
+            )
 
-    target_ids = (granny_id,) + solo_killers
-
-    for killer_id in solo_killers:
-        event = DeathEvent(
-            victim_id=killer_id,
-            cause=DeathCause.DEATH_TRIGGER,
-            primary_source_id=granny_id,
-            contributing_source_ids=(granny_id,),
-            successful_kill=True,
-            prevented=False,
-            metadata={
-                "trigger": "GRANNY",
-                "retaliation": "SOLO_KILLER_DEATH",
-            },
-        )
-
-        context.death_queue.enqueue(event)
-
-    return TriggerResult(
-        triggered=True,
-        effects=(
+        target_ids.extend(solo_killers)
+        modes.append("SOLO_KILLER")
+        effects.append(
             make_death_trigger_effect(
                 "GRANNY_SOLO_RETALIATION",
                 source_id=granny_id,
-                target_ids=target_ids,
+                target_ids=(granny_id,) + solo_killers,
                 data={
                     "mode": "SOLO_KILLER",
-                    "reason": (
-                        "Granny dies and applicable solo "
-                        "killer(s) die."
-                    ),
+                    "reason": "Granny dies and applicable solo killer(s) die.",
                 },
-            ),
+            )
+        )
+
+    if not has_group_mafia and not solo_killers:
+        return TriggerResult(
+            triggered=False,
+            message="No applicable Granny retaliation source was found.",
+        )
+
+    # Granny is already the finalized victim. The explicit effect records
+    # her retaliation targets while the original death remains the actual
+    # Granny death event.
+    return TriggerResult(
+        triggered=True,
+        effects=tuple(effects),
+        message=(
+            "Granny triggered "
+            + " and ".join(modes)
+            + " retaliation."
         ),
-        message="Granny triggered solo-killer retaliation.",
     )
 
 
@@ -926,6 +889,12 @@ def _boom_trigger(
             ),
         )
 
+    inherited = {}
+    if death.primary_source_id and isinstance(death.metadata.get("killer_power_id"), str):
+        inherited[death.primary_source_id] = death.metadata["killer_power_id"]
+    contributing = death.metadata.get("contributing_killer_power_ids")
+    if isinstance(contributing, dict):
+        inherited.update({k: v for k, v in contributing.items() if isinstance(k, str) and isinstance(v, str)})
     for target_id in adjacent_ids:
         event = DeathEvent(
             victim_id=target_id,
@@ -934,10 +903,7 @@ def _boom_trigger(
             contributing_source_ids=(boom_id,),
             successful_kill=False,
             prevented=False,
-            metadata={
-                "trigger": "BOOM",
-                "adjacent_death": True,
-            },
+            metadata={"trigger": "BOOM", "adjacent_death": True, "inherited_killer_power_ids": inherited},
         )
 
         context.death_queue.enqueue(event)
@@ -960,6 +926,503 @@ def _boom_trigger(
         ),
         message="BOOM triggered adjacent player death.",
     )
+
+
+def _get_statuses(player: Any) -> dict[str, Any]:
+    statuses = player.get("statuses") if isinstance(player, dict) else getattr(player, "statuses", None)
+    if isinstance(statuses, dict):
+        return statuses
+    return {}
+
+
+def _corruptor_trigger(
+    death: FinalizedDeath,
+    context: DeathTriggerContext,
+) -> TriggerResult:
+    """Implement the Corruptor link/death rule."""
+    victim = context.players.get(death.victim_id)
+    if victim is None:
+        return TriggerResult(triggered=False, message="Unknown Corruptor trigger victim.")
+
+    # Rogue can survive the first Group Mafia attack. In that case the
+    # queued death is later removed by the Rogue trigger, so the existing
+    # corruption link must not be released merely because a provisional
+    # death event was processed.
+    if _get_player_role(victim) == "rogue" and _is_alive(victim):
+        return TriggerResult(
+            triggered=False,
+            message="Rogue survived the attack; corruption link remains active.",
+        )
+
+    # If the corrupted target dies first, the Corruptor may establish a new link.
+    victim_statuses = _get_statuses(victim)
+    if victim_statuses.get("corrupted_by"):
+        corruptor_id = victim_statuses.get("corrupted_by")
+        corruptor = context.players.get(corruptor_id)
+        if corruptor is not None:
+            corruptor_statuses = _get_statuses(corruptor)
+            if corruptor_statuses.get("corrupt_target_id") == death.victim_id:
+                corruptor_statuses.pop("corrupt_target_id", None)
+                _set_player_field(corruptor, "statuses", corruptor_statuses)
+                powers = _get_player_powers(corruptor)
+                power = powers.get("corrupt")
+                if isinstance(power, dict) and power.get("usage") == "ONCE":
+                    power = dict(power)
+                    power["uses_remaining"] = 1
+                    power["enabled"] = True
+                    powers = dict(powers)
+                    powers["corrupt"] = power
+                    _set_player_field(corruptor, "powers", powers)
+                return TriggerResult(
+                    triggered=True,
+                    effects=(make_death_trigger_effect(
+                        "CORRUPTION_LINK_RELEASED",
+                        source_id=corruptor_id,
+                        target_ids=(death.victim_id,),
+                        data={"reason": "Corrupted target died; Corruptor may choose another target."},
+                    ),),
+                    message="Corruption link released after the target died.",
+                )
+
+    # If a Corruptor dies, its current corrupted target dies with it.
+    if _get_player_role(victim) != "corruptor":
+        return TriggerResult(triggered=False, message="Death did not affect Corruptor or its target.")
+
+    statuses = _get_statuses(victim)
+    target_id = statuses.get("corrupt_target_id")
+    if not isinstance(target_id, str):
+        return TriggerResult(triggered=False, message="Corruptor had no active target.")
+
+    target = context.players.get(target_id)
+    if target is None or not _is_alive(target) or not _is_in_game(target):
+        return TriggerResult(triggered=False, message="Corruptor's target was already unavailable.")
+
+    enqueue_trigger_death(
+        context.death_queue,
+        victim_id=target_id,
+        cause=DeathCause.DEATH_TRIGGER,
+        source_id=death.victim_id,
+        contributing_source_ids=(death.victim_id,),
+        metadata={"trigger": "CORRUPTOR", "reason": "Corruptor died; linked target dies."},
+    )
+    return TriggerResult(
+        triggered=True,
+        effects=(make_death_trigger_effect(
+            "CORRUPTOR_TARGET_DEATH",
+            source_id=death.victim_id,
+            target_ids=(target_id,),
+            data={"reason": "Corruptor died; current corrupted target dies."},
+        ),),
+        message="Corruptor's linked target was killed by the corruption link.",
+    )
+
+
+
+def _set_role_transformation(
+    player: Any,
+    *,
+    role: str,
+    alignment: str,
+    team: str,
+    powers: dict[str, Any] | None = None,
+    reason: str,
+) -> None:
+    """Apply a role transformation while preserving original identity."""
+    history = _get_player_role_history(player)
+    history.append({"role": role, "reason": reason})
+    _set_player_field(player, "current_role", role)
+    _set_player_field(player, "current_alignment", alignment)
+    _set_player_field(player, "team", team)
+    _set_player_field(player, "powers", deepcopy(powers or {}))
+    _set_player_field(player, "role_history", history)
+
+
+def _jester_trigger(
+    death: FinalizedDeath,
+    context: DeathTriggerContext,
+) -> TriggerResult:
+    """Implement Jester's death-trigger transformations."""
+    jester = context.players.get(death.victim_id)
+    if jester is None or _get_player_role(jester) != "jester":
+        return TriggerResult(triggered=False, message="Death did not affect Jester.")
+
+    # Suicide Bomber always kills Jester.
+    if death.cause == DeathCause.SUICIDE_BOMBER:
+        return TriggerResult(triggered=False, message="Suicide Bomber kills Jester.")
+
+    if death.cause == DeathCause.DAY_VOTE:
+        _set_role_transformation(
+            jester,
+            role="normal_mafia",
+            alignment="MAFIA",
+            team="GROUP_MAFIA",
+            reason="JESTER_DAY_VOTEOUT",
+        )
+        jester.alive = True
+        jester.death_info = None
+        return TriggerResult(
+            triggered=True,
+            effects=(make_death_trigger_effect(
+                "JESTER_TRANSFORMATION",
+                source_id=death.primary_source_id,
+                target_ids=(death.victim_id,),
+                data={"to_role": "normal_mafia", "reason": "DAY_VOTE"},
+            ),),
+            message="Jester survived the voteout and became Normal Mafia.",
+        )
+
+    if death.cause == DeathCause.KING_ELIMINATION:
+        _set_role_transformation(
+            jester,
+            role="normal_mafia",
+            alignment="MAFIA",
+            team="GROUP_MAFIA",
+            reason="JESTER_KING_ELIMINATION",
+        )
+        jester.alive = True
+        jester.death_info = None
+        return TriggerResult(
+            triggered=True,
+            effects=(make_death_trigger_effect(
+                "JESTER_TRANSFORMATION",
+                source_id=death.primary_source_id,
+                target_ids=(death.victim_id,),
+                data={"to_role": "normal_mafia", "reason": "KING_ELIMINATION"},
+            ),),
+            message="Jester survived King elimination and became Normal Mafia.",
+        )
+
+    if death.cause != DeathCause.NIGHT_KILL or not death.successful_kill:
+        return TriggerResult(triggered=False, message="Death cause does not trigger Jester transformation.")
+
+    source_ids = list(death.contributing_source_ids)
+    if death.primary_source_id and death.primary_source_id not in source_ids:
+        source_ids.insert(0, death.primary_source_id)
+
+    has_group_mafia = any(
+        (source := context.players.get(source_id)) is not None
+        and _is_group_mafia(source)
+        for source_id in source_ids
+    )
+    has_villager_solo = any(
+        (source := context.players.get(source_id)) is not None
+        and _is_villager_side_player(source)
+        for source_id in source_ids
+    )
+
+    # A simultaneous Mafia-group + Villager-side solo attack kills Jester.
+    if has_group_mafia and has_villager_solo:
+        return TriggerResult(
+            triggered=False,
+            message="Jester was hit by both Group Mafia and a Villager-side solo killer.",
+        )
+
+    if has_group_mafia:
+        _set_role_transformation(
+            jester,
+            role="normal_villager",
+            alignment="VILLAGER",
+            team="VILLAGER",
+            reason="JESTER_MAFIA_GROUP_KILL",
+        )
+        jester.alive = True
+        jester.death_info = None
+        return TriggerResult(
+            triggered=True,
+            effects=(make_death_trigger_effect(
+                "JESTER_TRANSFORMATION",
+                source_id=death.primary_source_id,
+                target_ids=(death.victim_id,),
+                data={"to_role": "normal_villager", "reason": "MAFIA_GROUP_KILL"},
+            ),),
+            message="Jester survived the Mafia group kill and became Normal Villager.",
+        )
+
+    if has_villager_solo:
+        _set_role_transformation(
+            jester,
+            role="normal_mafia",
+            alignment="MAFIA",
+            team="GROUP_MAFIA",
+            reason="JESTER_VILLAGER_SOLO_KILL",
+        )
+        jester.alive = True
+        jester.death_info = None
+        return TriggerResult(
+            triggered=True,
+            effects=(make_death_trigger_effect(
+                "JESTER_TRANSFORMATION",
+                source_id=death.primary_source_id,
+                target_ids=(death.victim_id,),
+                data={"to_role": "normal_mafia", "reason": "VILLAGER_SOLO_KILL"},
+            ),),
+            message="Jester survived the Villager-side solo kill and became Normal Mafia.",
+        )
+
+    return TriggerResult(triggered=False, message="No qualifying Jester transformation source.")
+
+
+def _rogue_trigger(
+    death: FinalizedDeath,
+    context: DeathTriggerContext,
+) -> TriggerResult:
+    """Implement Rogue's first/second Mafia attack and Corruptor-link rule."""
+    rogue = context.players.get(death.victim_id)
+    if rogue is None or _get_player_role(rogue) != "rogue":
+        return TriggerResult(triggered=False, message="Death did not affect Rogue.")
+
+    if death.cause != DeathCause.NIGHT_KILL or not death.successful_kill:
+        return TriggerResult(triggered=False, message="Rogue only reacts to successful nighttime kills.")
+
+    source_ids = list(death.contributing_source_ids)
+    if death.primary_source_id and death.primary_source_id not in source_ids:
+        source_ids.insert(0, death.primary_source_id)
+
+    group_attack = any(
+        (source := context.players.get(source_id)) is not None
+        and _is_group_mafia(source)
+        for source_id in source_ids
+    )
+
+    if not group_attack:
+        # A solo killer kills Rogue and the current Corruptor link-holder.
+        rogue_statuses = _get_statuses(rogue)
+        corruptor_id = rogue_statuses.get("corrupted_by")
+        if isinstance(corruptor_id, str) and corruptor_id in context.players:
+            enqueue_trigger_death(
+                context.death_queue,
+                victim_id=corruptor_id,
+                cause=DeathCause.DEATH_TRIGGER,
+                source_id=death.victim_id,
+                contributing_source_ids=(death.victim_id,),
+                metadata={"trigger": "ROGUE", "reason": "SOLO_KILLER"},
+            )
+        return TriggerResult(
+            triggered=True,
+            effects=(make_death_trigger_effect(
+                "ROGUE_SOLO_ATTACK",
+                source_id=death.primary_source_id,
+                target_ids=(death.victim_id,),
+                data={"corruptor_id": corruptor_id},
+            ),),
+            message="Rogue dies to a solo killer; the linked Corruptor also dies.",
+        )
+
+    statuses = _get_statuses(rogue)
+    group_attacks = int(statuses.get("rogue_group_attacks", 0) or 0)
+
+    if group_attacks == 0:
+        statuses["rogue_group_attacks"] = 1
+        # The first Group Mafia attack is survived.
+        rogue.alive = True
+        rogue.death_info = None
+
+        # Transfer the Corruptor link to Rogue when a living Corruptor exists.
+        for player_id, player in context.players.items():
+            if _get_player_role(player) != "corruptor" or not _is_alive(player) or not _is_in_game(player):
+                continue
+            corruptor_statuses = _get_statuses(player)
+            previous_target = corruptor_statuses.get("corrupt_target_id")
+            if previous_target and previous_target in context.players:
+                old_target = context.players[previous_target]
+                old_statuses = _get_statuses(old_target)
+                old_statuses.pop("corrupted", None)
+                old_statuses.pop("corrupted_by", None)
+                _set_player_field(old_target, "statuses", old_statuses)
+            corruptor_statuses["corrupt_target_id"] = death.victim_id
+            _set_player_field(player, "statuses", corruptor_statuses)
+            statuses["corrupted"] = True
+            statuses["corrupted_by"] = player_id
+            break
+
+        _set_player_field(rogue, "statuses", statuses)
+        return TriggerResult(
+            triggered=True,
+            effects=(make_death_trigger_effect(
+                "ROGUE_FIRST_GROUP_ATTACK",
+                source_id=death.primary_source_id,
+                target_ids=(death.victim_id,),
+                data={"survived": True},
+            ),),
+            message="Rogue survived the first Mafia group attack.",
+        )
+
+    # Second Group Mafia attack kills Rogue and the linked Corruptor.
+    rogue_statuses = _get_statuses(rogue)
+    corruptor_id = rogue_statuses.get("corrupted_by")
+    if isinstance(corruptor_id, str) and corruptor_id in context.players:
+        enqueue_trigger_death(
+            context.death_queue,
+            victim_id=corruptor_id,
+            cause=DeathCause.DEATH_TRIGGER,
+            source_id=death.victim_id,
+            contributing_source_ids=(death.victim_id,),
+            metadata={"trigger": "ROGUE", "reason": "SECOND_GROUP_ATTACK"},
+        )
+
+    return TriggerResult(
+        triggered=True,
+        effects=(make_death_trigger_effect(
+            "ROGUE_SECOND_GROUP_ATTACK",
+            source_id=death.primary_source_id,
+            target_ids=(death.victim_id,) + ((corruptor_id,) if isinstance(corruptor_id, str) else ()),
+            data={"survived_first_attack": True},
+        ),),
+        message="Rogue was killed by the second Mafia group attack.",
+    )
+
+
+def _parasite_trigger(
+    death: FinalizedDeath,
+    context: DeathTriggerContext,
+) -> TriggerResult:
+    """Kill a Parasite when its controlled player dies that night or next day."""
+    if death.cause not in {DeathCause.NIGHT_KILL, DeathCause.DAY_VOTE, DeathCause.KING_ELIMINATION, DeathCause.SUICIDE_BOMBER, DeathCause.DEATH_TRIGGER, DeathCause.AUTOMATIC}:
+        return TriggerResult(triggered=False)
+
+    parasites: list[tuple[str, Any]] = []
+    for player_id, player in context.players.items():
+        if _get_player_role(player) != "parasite":
+            continue
+        if not _is_alive(player) or not _is_in_game(player):
+            continue
+        statuses = player.get("statuses") if isinstance(player, dict) else getattr(player, "statuses", None)
+        if not isinstance(statuses, dict):
+            continue
+        if statuses.get("parasite_target_id") == death.victim_id:
+            parasites.append((player_id, player))
+
+    if not parasites:
+        return TriggerResult(triggered=False)
+
+    effects: list[dict[str, Any]] = []
+    for parasite_id, _ in parasites:
+        enqueue_trigger_death(
+            context.death_queue,
+            victim_id=parasite_id,
+            cause=DeathCause.DEATH_TRIGGER,
+            source_id=death.victim_id,
+            metadata={
+                "trigger": "PARASITE",
+                "reason": "Controlled target died.",
+            },
+        )
+        effects.append(
+            make_death_trigger_effect(
+                "PARASITE_DEATH",
+                source_id=death.victim_id,
+                target_ids=(parasite_id,),
+                data={"controlled_target_id": death.victim_id},
+            )
+        )
+
+    return TriggerResult(
+        triggered=True,
+        effects=tuple(effects),
+        message="Parasite dies because its controlled target died.",
+    )
+
+
+def _undertaker_trigger(
+    death: FinalizedDeath,
+    context: DeathTriggerContext,
+) -> TriggerResult:
+    """Schedule Undertaker's one-time return three rounds after death."""
+    undertaker = context.players.get(death.victim_id)
+    if undertaker is None or _get_player_role(undertaker) != "undertaker":
+        return TriggerResult(triggered=False)
+
+    statuses = _get_player_statuses(undertaker)
+    if statuses.get("undertaker_return_used"):
+        return TriggerResult(triggered=False, message="Undertaker return was already consumed.")
+    if statuses.get("undertaker_return_round") is not None:
+        return TriggerResult(triggered=False, message="Undertaker return is already scheduled.")
+
+    round_number = death.metadata.get("round_number")
+    if not isinstance(round_number, int):
+        # Older/externally constructed death events may omit round metadata.
+        # The application layer supplies it for real game deaths.
+        return TriggerResult(
+            triggered=False,
+            message="Undertaker death did not include a round number.",
+        )
+
+    statuses["undertaker_return_round"] = round_number + 3
+    statuses["undertaker_return_used"] = False
+    _set_player_statuses(undertaker, statuses)
+
+    return TriggerResult(
+        triggered=True,
+        effects=(
+            make_death_trigger_effect(
+                "UNDERTAKER_RETURN_SCHEDULED",
+                source_id=death.victim_id,
+                target_ids=(death.victim_id,),
+                data={
+                    "return_round": round_number + 3,
+                },
+            ),
+        ),
+        message=f"Undertaker will return at the beginning of Round {round_number + 3}.",
+    )
+
+
+def _get_player_statuses(player: Any) -> dict[str, Any]:
+    """Read mutable status state from a runtime player."""
+    if isinstance(player, dict):
+        statuses = player.get("statuses")
+        return dict(statuses) if isinstance(statuses, dict) else {}
+    statuses = getattr(player, "statuses", None)
+    return dict(statuses) if isinstance(statuses, dict) else {}
+
+
+def _set_player_statuses(player: Any, statuses: dict[str, Any]) -> None:
+    """Write mutable status state to a runtime player."""
+    if isinstance(player, dict):
+        player["statuses"] = statuses
+    else:
+        setattr(player, "statuses", statuses)
+
+
+
+
+def _sergeant_trigger(
+    death: FinalizedDeath,
+    context: DeathTriggerContext,
+) -> TriggerResult:
+    """Track Sergeant's two successful innocent-Villager kills."""
+    if death.prevented or not death.successful_kill:
+        return TriggerResult(triggered=False)
+    killer_ids: dict[str, str] = {}
+    if death.primary_source_id and isinstance(death.metadata.get("killer_power_id"), str):
+        killer_ids[death.primary_source_id] = death.metadata["killer_power_id"]
+    for key in ("contributing_killer_power_ids", "inherited_killer_power_ids"):
+        data = death.metadata.get(key)
+        if isinstance(data, dict):
+            killer_ids.update({k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)})
+    victim = context.players.get(death.victim_id)
+    if victim is None or not _is_villager_side_player(victim):
+        return TriggerResult(triggered=False)
+    effects = []
+    for source_id, power_id in killer_ids.items():
+        if power_id != "sergeant_kill":
+            continue
+        source = context.players.get(source_id)
+        if source is None or _get_player_role(source) != "sergeant":
+            continue
+        statuses = _get_statuses(source)
+        count = int(statuses.get("sergeant_innocent_kills", 0) or 0) + 1
+        statuses["sergeant_innocent_kills"] = count
+        _set_player_statuses(source, statuses)
+        if count >= 2:
+            powers = _get_player_powers(source)
+            power = powers.get("sergeant_kill")
+            if isinstance(power, dict):
+                power = dict(power); power["enabled"] = False
+                powers = dict(powers); powers["sergeant_kill"] = power
+                _set_player_field(source, "powers", powers)
+        effects.append(make_death_trigger_effect("SERGEANT_KILL_COUNTED", source_id=source_id, target_ids=(death.victim_id,), data={"count": count, "kill_power_disabled": count >= 2}))
+    return TriggerResult(triggered=bool(effects), effects=tuple(effects), message="Sergeant kill count updated." if effects else None)
 
 
 def _converter_trigger(
@@ -1090,6 +1553,7 @@ def _converter_trigger(
             "the Converter."
         ),
     )
+
 
 
 def make_death_trigger_effect(
@@ -1263,7 +1727,31 @@ def build_default_registry() -> DeathTriggerRegistry:
     )
 
     registry.register(
+        _jester_trigger,
+    )
+
+    registry.register(
+        _rogue_trigger,
+    )
+
+    registry.register(
+        _parasite_trigger,
+    )
+
+    registry.register(
+        _undertaker_trigger,
+    )
+
+    registry.register(
+        _sergeant_trigger,
+    )
+
+    registry.register(
         _converter_trigger,
+    )
+
+    registry.register(
+        _corruptor_trigger,
     )
 
     return registry

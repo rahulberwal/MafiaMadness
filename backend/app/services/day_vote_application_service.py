@@ -26,7 +26,9 @@ from app.engine.day_vote_resolution import (
     TieBreakResult,
     TopGroupResult,
 )
-from app.engine.game_state import RuntimeGameState
+from app.engine.game_state import RuntimeGameState, record_round_deaths
+from app.models.event import GameEvent
+from app.services.game_persistence import GamePersistence
 from app.models.vote import GameVote, VoteStage
 
 
@@ -88,6 +90,7 @@ class DayVoteEliminationResponse:
     stage: DayVoteStage
     elimination_ids: tuple[str, ...]
     death_result: DeathResolutionResult
+    elimination_events: tuple[GameEvent, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -109,16 +112,32 @@ class DayVoteApplicationService:
         state: RuntimeGameState,
         resolver: DayVoteResolver | None = None,
         death_resolver: DeathResolver | None = None,
+        top_group_size: int = 2,
     ) -> None:
         self.session = session
         self.state = state
         self.resolver = resolver or DayVoteResolver()
         self.death_resolver = death_resolver or DeathResolver()
+        if top_group_size <= 0:
+            raise DayVoteApplicationServiceError(
+                "Top Group size must be greater than zero."
+            )
+        self.top_group_size = top_group_size
 
     def _require_day(self) -> None:
         if self.state.phase_state.phase != "DAY":
             raise DayVoteApplicationServiceError(
                 "Daytime voting is only available during the day phase."
+            )
+
+        if self.state.metadata.get("day_interruption_pending"):
+            raise DayVoteApplicationServiceError(
+                "Daytime voting is paused while a King/Suicide Bomber interruption awaits resolution."
+            )
+
+        if self.state.metadata.get("day_interruption_resolved"):
+            raise DayVoteApplicationServiceError(
+                "Daytime voting was cancelled because a daytime interruption ended the day."
             )
 
     def _build_players(self) -> dict[str, DayVotePlayer]:
@@ -171,7 +190,6 @@ class DayVoteApplicationService:
         voting_state.final_candidate_ids = ()
         voting_state.tie_break_candidate_ids = ()
         voting_state.survivor_id = None
-        voting_state.survivor_replacement_used = False
 
         return DayVoteStartResponse(
             game_id=self.state.game_id,
@@ -195,10 +213,17 @@ class DayVoteApplicationService:
                 "Day-vote state does not belong to the current round."
             )
 
+        submissions = self._get_votes(DayVoteStage.TOP_GROUP)
+        if not submissions:
+            raise DayVoteApplicationServiceError(
+                "No Top Group votes have been submitted. The voting stage remains active."
+            )
+
         result = self.resolver.resolve_top_group(
             players=self._build_players(),
-            submissions=self._get_votes(DayVoteStage.TOP_GROUP),
+            submissions=submissions,
             candidate_state=self._build_candidate_state(),
+            top_group_size=self.top_group_size,
         )
 
         voting_state.top_group_ids = result.top_group_ids
@@ -238,7 +263,7 @@ class DayVoteApplicationService:
 
         if voting_state.survivor_replacement_used:
             raise DayVoteApplicationServiceError(
-                "Survivor replacement has already been used this round."
+                "Survivor replacement has already been used."
             )
 
         try:
@@ -284,7 +309,11 @@ class DayVoteApplicationService:
             )
 
         voting_state.active_stage = DayVoteStage.FINAL.value
-        voting_state.final_candidate_ids = voting_state.top_group_ids
+        # Survivor replacement may already have changed the final candidate set.
+        # Preserve that authoritative result instead of restoring the original
+        # Top Group when Final voting starts.
+        if not voting_state.final_candidate_ids:
+            voting_state.final_candidate_ids = voting_state.top_group_ids
         voting_state.tie_break_candidate_ids = ()
 
         return DayVoteStartResponse(
@@ -309,9 +338,15 @@ class DayVoteApplicationService:
                 "Day-vote state does not belong to the current round."
             )
 
+        submissions = self._get_votes(DayVoteStage.FINAL)
+        if not submissions:
+            raise DayVoteApplicationServiceError(
+                "No Final votes have been submitted. The voting stage remains active."
+            )
+
         result = self.resolver.resolve_final(
             players=self._build_players(),
-            submissions=self._get_votes(DayVoteStage.FINAL),
+            submissions=submissions,
             candidate_ids=voting_state.final_candidate_ids,
         )
 
@@ -356,6 +391,11 @@ class DayVoteApplicationService:
                     if isinstance(player.role_history, list)
                     else []
                 ),
+                action_history=(
+                    deepcopy(player.action_history)
+                    if isinstance(player.action_history, list)
+                    else []
+                ),
                 death_info=deepcopy(player.death_info),
             )
             for player_id, player in self.state.players.items()
@@ -382,6 +422,7 @@ class DayVoteApplicationService:
             runtime_player.statuses = deepcopy(resolved_player.statuses)
             runtime_player.powers = deepcopy(resolved_player.powers)
             runtime_player.role_history = deepcopy(resolved_player.role_history)
+            runtime_player.action_history = deepcopy(resolved_player.action_history)
             runtime_player.death_info = deepcopy(resolved_player.death_info)
 
     def resolve_eliminations(
@@ -457,6 +498,41 @@ class DayVoteApplicationService:
             players=self._build_death_players(),
         )
         self._apply_death_resolution(death_result)
+        # A daytime elimination can kill an actor whose accepted King/SB
+        # request is still pending. Never leave that dead actor blocking DAY.
+        from app.services.day_interruption_application_service import (
+            DayInterruptionApplicationService,
+        )
+        DayInterruptionApplicationService(
+            session=self.session,
+            state=self.state,
+        ).reconcile_requests_after_state_change()
+        persistence = GamePersistence(self.session)
+        elimination_events = tuple(
+            persistence.record_player_eliminated(
+                self.state,
+                death.victim_id,
+                elimination_reason="DAY_VOTE",
+            )
+            for death in death_result.finalized_deaths
+        )
+        record_round_deaths(
+            self.state,
+            round_number=self.state.phase_state.round_number,
+            deaths=[
+                {
+                    "player_id": death.victim_id,
+                    "alignment": (
+                        death_result.updated_players[death.victim_id].current_alignment
+                        or "UNKNOWN"
+                    ),
+                    "role": death_result.updated_players[death.victim_id].current_role,
+                    "cause": death.cause.value,
+                    "phase": "DAY",
+                }
+                for death in death_result.finalized_deaths
+            ],
+        )
 
         return DayVoteEliminationResponse(
             game_id=self.state.game_id,
@@ -464,6 +540,7 @@ class DayVoteApplicationService:
             stage=normalized_stage,
             elimination_ids=normalized_elimination_ids,
             death_result=death_result,
+            elimination_events=elimination_events,
         )
 
     def complete_day_vote(
@@ -538,7 +615,6 @@ class DayVoteApplicationService:
         voting_state.lawyer_protected_id = None
         voting_state.pollster_selected_ids = None
         voting_state.survivor_id = None
-        voting_state.survivor_replacement_used = False
 
         return DayVoteCompletionResponse(
             game_id=self.state.game_id,
@@ -595,9 +671,11 @@ class DayVoteApplicationService:
                 "Tie-Break voting requires tied Final candidates."
             )
 
+        submissions = self._get_votes(DayVoteStage.TIE_BREAK)
+
         result = self.resolver.resolve_tie_break(
             players=self._build_players(),
-            submissions=self._get_votes(DayVoteStage.TIE_BREAK),
+            submissions=submissions,
             tied_candidate_ids=voting_state.tie_break_candidate_ids,
         )
 

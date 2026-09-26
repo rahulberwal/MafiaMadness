@@ -8,7 +8,9 @@
       "team": "GROUP_MAFIA",
       "category": "MAFIA",
       "unique": true,
-      "active_powers": ["inspect_true_role"]
+      "active_powers": [
+        "inspect_true_role"
+      ]
     },
     {
       "id": "godfather",
@@ -26,7 +28,9 @@
       "team": "GROUP_MAFIA",
       "category": "MAFIA",
       "unique": true,
-      "active_powers": ["mute"]
+      "active_powers": [
+        "mute"
+      ]
     },
     {
       "id": "suicide_bomber",
@@ -35,7 +39,9 @@
       "team": "GROUP_MAFIA",
       "category": "MAFIA",
       "unique": true,
-      "active_powers": ["suicide_bomber"]
+      "active_powers": [
+        "suicide_bomber"
+      ]
     },
     {
       "id": "brainwasher",
@@ -44,7 +50,9 @@
       "team": "GROUP_MAFIA",
       "category": "MAFIA",
       "unique": true,
-      "active_powers": ["brainwash"]
+      "active_powers": [
+        "brainwash"
+      ]
     },
     {
       "id": "corruptor",
@@ -53,7 +61,9 @@
       "team": "GROUP_MAFIA",
       "category": "MAFIA",
       "unique": true,
-      "active_powers": ["corrupt"]
+      "active_powers": [
+        "corrupt"
+      ]
     },
     {
       "id": "framer",
@@ -62,7 +72,9 @@
       "team": "GROUP_MAFIA",
       "category": "MAFIA",
       "unique": true,
-      "active_powers": ["frame"]
+      "active_powers": [
+        "frame"
+      ]
     },
     {
       "id": "librarian",
@@ -71,7 +83,9 @@
       "team": "GROUP_MAFIA",
       "category": "MAFIA",
       "unique": true,
-      "active_powers": ["silence_day"]
+      "active_powers": [
+        "silence_day"
+      ]
     },
     {
       "id": "shapeshifter",
@@ -80,7 +94,9 @@
       "team": "GROUP_MAFIA",
       "category": "MAFIA",
       "unique": true,
-      "active_powers": ["copy_dead_group_mafia"]
+      "active_powers": [
+        "copy_dead_group_mafia"
+      ]
     },
     {
       "id": "dark_templar",
@@ -107,7 +123,9 @@
       "team": "GROUP_MAFIA",
       "category": "MAFIA",
       "unique": true,
-      "active_powers": ["fake_role_reveal"]
+      "active_powers": [
+        "fake_role_reveal"
+      ]
     },
     {
       "id": "converter",
@@ -118,7 +136,6 @@
       "unique": true,
       "active_powers": []
     },
-
     {
       "id": "joker_hunter",
       "name": "Joker Hunter",
@@ -126,7 +143,10 @@
       "team": "MAFIA_OUTSIDER",
       "category": "MAFIA_OUTSIDER",
       "unique": true,
-      "active_powers": ["kill_joker"]
+      "active_powers": [
+        "kill_joker",
+        "check_joker"
+      ]
     },
     {
       "id": "assassin",
@@ -135,9 +155,10 @@
       "team": "MAFIA_OUTSIDER",
       "category": "MAFIA_OUTSIDER",
       "unique": true,
-      "active_powers": []
+      "active_powers": [
+        "assassin_kill"
+      ]
     },
-
     {
       "id": "normal_villager",
       "name": "Normal Villager",
@@ -154,8 +175,12 @@
       "team": "VILLAGER",
       "category": "VILLAGER",
       "unique": true,
-      "active_powers": ["king_elimination"],
-      "passive_powers": ["king_night_immunity_rules"]
+      "active_powers": [
+        "king_elimination"
+      ],
+      "passive_powers": [
+        "king_night_immunity_rules"
+      ]
     },
     {
       "id": "cop",
@@ -164,7 +189,9 @@
       "team": "VILLAGER",
       "category": "VILLAGER",
       "unique": true,
-      "active_powers": ["check_alignment"]
+      "active_powers": [
+        "check_alignment"
+      ]
     },
     {
       "id": "doctor",
@@ -173,7 +200,9 @@
       "team": "VILLAGER",
       "category": "VILLAGER",
       "unique": true,
-      "active_powers": ["protect"]
+      "active_powers": [
+        "protect"
+      ]
     },
     {
       "id": "jack",
@@ -182,7 +211,14 @@
       "team": "VILLAGER",
       "category": "VILLAGER",
       "unique": true,
-      "active_powers": ["jack_kill", "check_alignment", "save"]
+      "active_powers": [
+        "jack_kill",
+        "check_alignment",
+        "save"
+      ],
+      "power_usage_overrides": {
+        "check_alignment": "ONCE"
+      }
     },
     {
       "id": "sergeant",
@@ -191,7 +227,9 @@
       "team": "VILLAGER",
       "category": "VILLAGER",
       "unique": true,
-      "active_powers": ["sergeant_kill"]
+      "active_powers": [
+        "sergeant_kill"
+      ]
     },
     {
       "id": "bodyguard",
@@ -200,7 +238,9 @@
       "team": "VILLAGER",
       "category": "VILLAGER",
       "unique": true,
-      "active_powers": ["bodyguard_protect"]
+      "active_powers": [
+        "bodyguard_protect"
+      ]
     },
     {
       "id": "speaker",
@@ -209,8 +249,12 @@
       "team": "VILLAGER",
       "category": "VILLAGER",
       "unique": true,
-      "active_powers": ["dead_role_request"],
-      "passive_powers": ["morning_announcement"]
+      "active_powers": [
+        "dead_role_request"
+      ],
+      "passive_powers": [
+        "morning_announcement"
+      ]
     },
     {
       "id": "witch",
@@ -219,16 +263,20 @@
       "team": "VILLAGER",
       "category": "VILLAGER",
       "unique": true,
-      "active_powers": ["resurrect"]
+      "active_powers": [
+        "resurrect"
+      ]
     },
     {
       "id": "doppelganger",
-      "name": "Doppelgänger",
+      "name": "Doppelg\u00e4nger",
       "alignment": "VILLAGER",
       "team": "VILLAGER",
       "category": "VILLAGER",
       "unique": true,
-      "active_powers": ["copy_dead_villager"]
+      "active_powers": [
+        "copy_dead_villager"
+      ]
     },
     {
       "id": "lamb",
@@ -237,7 +285,9 @@
       "team": "VILLAGER",
       "category": "VILLAGER",
       "unique": true,
-      "active_powers": ["reveal_role"]
+      "active_powers": [
+        "reveal_role"
+      ]
     },
     {
       "id": "shogun",
@@ -256,7 +306,9 @@
       "category": "VILLAGER",
       "unique": true,
       "active_powers": [],
-      "passive_powers": ["night_kill_retaliation"]
+      "passive_powers": [
+        "night_kill_retaliation"
+      ]
     },
     {
       "id": "alcoholic",
@@ -265,7 +317,9 @@
       "team": "VILLAGER",
       "category": "VILLAGER",
       "unique": true,
-      "active_powers": ["role_block"]
+      "active_powers": [
+        "role_block"
+      ]
     },
     {
       "id": "secret_service",
@@ -274,7 +328,9 @@
       "team": "VILLAGER",
       "category": "VILLAGER",
       "unique": true,
-      "active_powers": ["protect"]
+      "active_powers": [
+        "protect"
+      ]
     },
     {
       "id": "commuter",
@@ -283,7 +339,9 @@
       "team": "VILLAGER",
       "category": "VILLAGER",
       "unique": true,
-      "active_powers": ["self_night_immunity"]
+      "active_powers": [
+        "self_night_immunity"
+      ]
     },
     {
       "id": "survivor",
@@ -292,7 +350,9 @@
       "team": "VILLAGER",
       "category": "VILLAGER",
       "unique": true,
-      "active_powers": ["replace_final_vote_slot"]
+      "active_powers": [
+        "replace_final_vote_slot"
+      ]
     },
     {
       "id": "undertaker",
@@ -302,7 +362,9 @@
       "category": "VILLAGER",
       "unique": true,
       "active_powers": [],
-      "passive_powers": ["delayed_resurrection"]
+      "passive_powers": [
+        "delayed_resurrection"
+      ]
     },
     {
       "id": "hypnotist",
@@ -311,7 +373,9 @@
       "team": "VILLAGER",
       "category": "VILLAGER",
       "unique": true,
-      "active_powers": ["force_role_reveal"]
+      "active_powers": [
+        "force_role_reveal"
+      ]
     },
     {
       "id": "joker",
@@ -321,7 +385,9 @@
       "category": "VILLAGER",
       "unique": true,
       "active_powers": [],
-      "passive_powers": ["joker_night_immunity"]
+      "passive_powers": [
+        "joker_night_immunity"
+      ]
     },
     {
       "id": "rogue",
@@ -339,7 +405,9 @@
       "team": "VILLAGER",
       "category": "VILLAGER",
       "unique": true,
-      "active_powers": ["redirect"]
+      "active_powers": [
+        "redirect"
+      ]
     },
     {
       "id": "thief",
@@ -348,7 +416,9 @@
       "team": "VILLAGER",
       "category": "VILLAGER",
       "unique": true,
-      "active_powers": ["steal_power"]
+      "active_powers": [
+        "steal_power"
+      ]
     },
     {
       "id": "parasite",
@@ -357,7 +427,9 @@
       "team": "VILLAGER",
       "category": "VILLAGER",
       "unique": true,
-      "active_powers": ["control_power"]
+      "active_powers": [
+        "control_power"
+      ]
     },
     {
       "id": "arms_dealer",
@@ -366,7 +438,9 @@
       "team": "VILLAGER",
       "category": "VILLAGER",
       "unique": true,
-      "active_powers": ["give_gun"]
+      "active_powers": [
+        "give_gun"
+      ]
     },
     {
       "id": "lucky_guard",
@@ -375,7 +449,9 @@
       "team": "VILLAGER",
       "category": "VILLAGER",
       "unique": true,
-      "active_powers": ["lucky_protect"]
+      "active_powers": [
+        "lucky_protect"
+      ]
     },
     {
       "id": "armorer",
@@ -384,7 +460,9 @@
       "team": "VILLAGER",
       "category": "VILLAGER",
       "unique": true,
-      "active_powers": ["save_once"]
+      "active_powers": [
+        "save_once"
+      ]
     },
     {
       "id": "pollster",
@@ -393,7 +471,9 @@
       "team": "VILLAGER",
       "category": "VILLAGER",
       "unique": true,
-      "active_powers": ["restrict_day_candidates"]
+      "active_powers": [
+        "restrict_day_candidates"
+      ]
     },
     {
       "id": "coroner",
@@ -402,7 +482,9 @@
       "team": "VILLAGER",
       "category": "VILLAGER",
       "unique": true,
-      "active_powers": ["inspect_dead_role"]
+      "active_powers": [
+        "inspect_dead_role"
+      ]
     },
     {
       "id": "lawyer",
@@ -411,7 +493,9 @@
       "team": "VILLAGER",
       "category": "VILLAGER",
       "unique": true,
-      "active_powers": ["protect_from_voteout"]
+      "active_powers": [
+        "protect_from_voteout"
+      ]
     },
     {
       "id": "crusader",
@@ -420,9 +504,10 @@
       "team": "VILLAGER",
       "category": "VILLAGER",
       "unique": true,
-      "active_powers": ["crusader_kill"]
+      "active_powers": [
+        "crusader_kill"
+      ]
     },
-
     {
       "id": "thorne",
       "name": "Thorne",
@@ -430,7 +515,9 @@
       "team": "NEUTRAL",
       "category": "NEUTRAL",
       "unique": true,
-      "active_powers": ["copy_target_role"]
+      "active_powers": [
+        "copy_target_role"
+      ]
     },
     {
       "id": "jester",
@@ -449,7 +536,9 @@
       "category": "NEUTRAL",
       "unique": false,
       "active_powers": [],
-      "passive_powers": ["adjacent_death_trigger"]
+      "passive_powers": [
+        "adjacent_death_trigger"
+      ]
     }
   ],
   "modes": {

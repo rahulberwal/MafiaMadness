@@ -216,3 +216,10 @@ def validate_role_power_references(
                 f"Role '{role.id}' references unknown power(s): "
                 f"{sorted(unknown_power_ids)}."
             )
+
+        unknown_override_ids = set(role.power_usage_overrides) - referenced_power_ids
+        if unknown_override_ids:
+            raise RoleConfigurationValidationError(
+                f"Role '{role.id}' has usage overrides for power(s) "
+                f"it does not own: {sorted(unknown_override_ids)}."
+            )

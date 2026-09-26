@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String
+from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String
 from sqlalchemy import Enum as SQLEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -82,6 +82,26 @@ class Game(Base):
         Integer,
         default=40,
         nullable=False,
+    )
+
+    starting_core_players: Mapped[int | None] = mapped_column(
+        Integer,
+        nullable=True,
+    )
+
+    paused_from: Mapped[str | None] = mapped_column(
+        String(32),
+        nullable=True,
+    )
+
+    day_vote_state: Mapped[dict | None] = mapped_column(
+        JSON,
+        nullable=True,
+    )
+
+    runtime_metadata: Mapped[dict | None] = mapped_column(
+        JSON,
+        nullable=True,
     )
 
     god_player_id: Mapped[str | None] = mapped_column(

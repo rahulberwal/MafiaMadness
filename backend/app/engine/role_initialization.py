@@ -59,9 +59,11 @@ def _build_power_state(
         powers[power_id] = {
             "enabled": True,
             "kind": "ACTIVE",
-            "usage": power_definition.usage.value,
+            "usage": (
+                role.power_usage_overrides.get(power_id, power_definition.usage).value
+            ),
             "uses_remaining": _initial_uses_remaining(
-                power_definition.usage,
+                role.power_usage_overrides.get(power_id, power_definition.usage),
                 power_definition.max_uses,
             ),
         }
@@ -78,9 +80,11 @@ def _build_power_state(
         powers[power_id] = {
             "enabled": True,
             "kind": "PASSIVE",
-            "usage": power_definition.usage.value,
+            "usage": (
+                role.power_usage_overrides.get(power_id, power_definition.usage).value
+            ),
             "uses_remaining": _initial_uses_remaining(
-                power_definition.usage,
+                role.power_usage_overrides.get(power_id, power_definition.usage),
                 power_definition.max_uses,
             ),
         }
