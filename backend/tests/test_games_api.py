@@ -2146,9 +2146,12 @@ def test_submit_day_vote_updates_existing_vote():
     assert second.status_code == 200
     second_data = second.json()
 
-    assert second_data["vote_id"] == first_data["vote_id"]
+    # A resubmission replaces the voter's checkbox selection for the stage.
+    # The underlying GameVote row is therefore recreated for the new target.
+    assert second_data["vote_id"] != first_data["vote_id"]
     assert second_data["voter_id"] == voter["player_id"]
     assert second_data["target_id"] == target_two["player_id"]
+    assert second_data["target_ids"] == [target_two["player_id"]]
     assert second_data["updated"] is True
 
 
@@ -2298,7 +2301,8 @@ def test_submit_day_vote_rejects_non_candidate_target():
 
     assert response.status_code == 409
     assert response.json()["detail"] == (
-        "Selected target is not a legal candidate for this voting stage."
+        "Selected target(s) are not legal candidates for this voting stage: "
+        + joins[3]["player_id"]
     )
 
 
@@ -4236,3 +4240,148 @@ def test_spectator_state_is_available_to_late_joiner_and_late_role_assignment_pr
     player_data = player_state.json()
     assert player_data["me"]["player_id"] == late.json()["player_id"]
     assert player_data["me"]["current_role"] == "jester"
+
+
+def test_late_join_after_round_zero_and_ban_does_not_reuse_historical_seat():
+    create_response = client.post("/games", json={"mode": "normal"})
+    assert create_response.status_code == 201
+    created = create_response.json()
+    room_code = created["room_code"]
+
+    joins = []
+    for name in ["Alice", "Bob", "Charlie", "Diana", "Eve", "Frank", "Grace", "Henry"]:
+        response = client.post(f"/games/{room_code}/join", json={"display_name": name})
+        assert response.status_code == 201
+        joins.append(response.json())
+    first = type("JoinResponse", (), {"json": lambda self: joins[0]})()
+    second = type("JoinResponse", (), {"json": lambda self: joins[1]})()
+
+    start = client.post(
+        f"/games/{room_code}/god/start-role-assignment",
+        json={"god_token": created["god_token"]},
+    )
+    assert start.status_code == 200
+
+    setup = client.post(
+        f"/games/{room_code}/god/setup-roles",
+        json={
+            "god_token": created["god_token"],
+            "assignments": [
+                {"player_id": joins[0]["player_id"], "role_id": "godfather"},
+                {"player_id": joins[1]["player_id"], "role_id": "diva"},
+                {"player_id": joins[2]["player_id"], "role_id": "normal_villager"},
+                {"player_id": joins[3]["player_id"], "role_id": "normal_villager"},
+                {"player_id": joins[4]["player_id"], "role_id": "normal_villager"},
+                {"player_id": joins[5]["player_id"], "role_id": "normal_villager"},
+                {"player_id": joins[6]["player_id"], "role_id": "normal_villager"},
+                {"player_id": joins[7]["player_id"], "role_id": "normal_villager"},
+            ],
+        },
+    )
+    assert setup.status_code == 200
+
+    removed = client.post(
+        f"/games/{room_code}/god/remove-player",
+        json={"god_token": created["god_token"], "player_id": first.json()["player_id"]},
+    )
+    assert removed.status_code == 200
+    removed_seat = removed.json()["seat"]
+
+    late = client.post(f"/games/{room_code}/join", json={"display_name": "Late"})
+    assert late.status_code == 201
+    assert late.json()["participant_type"] == "SPECTATOR"
+    assert late.json()["seat"] != removed_seat
+
+    god_state = client.get(
+        f"/games/{room_code}/god/state",
+        params={"god_token": created["god_token"]},
+    )
+    assert god_state.status_code == 200
+    assert any(
+        p["player_id"] == late.json()["player_id"]
+        for p in god_state.json()["players"]
+        if p["participant_type"] == "SPECTATOR"
+    )
+
+
+def test_late_join_replacement_inherits_removed_player_history_and_becomes_active():
+    create_response = client.post("/games", json={"mode": "normal"})
+    assert create_response.status_code == 201
+    created = create_response.json()
+    room_code = created["room_code"]
+
+    joins = []
+    for name in ["Alice", "Bob", "Charlie", "Diana", "Eve", "Frank", "Grace", "Henry"]:
+        response = client.post(f"/games/{room_code}/join", json={"display_name": name})
+        assert response.status_code == 201
+        joins.append(response.json())
+    first = type("JoinResponse", (), {"json": lambda self: joins[0]})()
+    second = type("JoinResponse", (), {"json": lambda self: joins[1]})()
+
+    start = client.post(
+        f"/games/{room_code}/god/start-role-assignment",
+        json={"god_token": created["god_token"]},
+    )
+    assert start.status_code == 200
+
+    setup = client.post(
+        f"/games/{room_code}/god/setup-roles",
+        json={
+            "god_token": created["god_token"],
+            "assignments": [
+                {"player_id": joins[0]["player_id"], "role_id": "godfather"},
+                {"player_id": joins[1]["player_id"], "role_id": "diva"},
+                {"player_id": joins[2]["player_id"], "role_id": "normal_villager"},
+                {"player_id": joins[3]["player_id"], "role_id": "normal_villager"},
+                {"player_id": joins[4]["player_id"], "role_id": "normal_villager"},
+                {"player_id": joins[5]["player_id"], "role_id": "normal_villager"},
+                {"player_id": joins[6]["player_id"], "role_id": "normal_villager"},
+                {"player_id": joins[7]["player_id"], "role_id": "normal_villager"},
+            ],
+        },
+    )
+    assert setup.status_code == 200
+
+    state = runtime_game_registry.get(created["id"])
+    old_player = state.players[first.json()["player_id"]]
+    old_player.action_history = [{"round": 0, "action": "OLD_HISTORY"}]
+    old_player.role_history = [{"role": "normal_villager", "source": "INITIAL"}]
+
+    from app.database import SessionLocal
+    from app.services.game_persistence import GamePersistence
+
+    with SessionLocal() as db:
+        GamePersistence(db).synchronize_player(state, old_player)
+        db.commit()
+
+    removed = client.post(
+        f"/games/{room_code}/god/remove-player",
+        json={"god_token": created["god_token"], "player_id": first.json()["player_id"]},
+    )
+    assert removed.status_code == 200
+    removed_seat = removed.json()["seat"]
+
+    late = client.post(f"/games/{room_code}/join", json={"display_name": "Late"})
+    assert late.status_code == 201
+
+    assigned = client.post(
+        f"/games/{room_code}/god/assign-late-role",
+        json={
+            "god_token": created["god_token"],
+            "player_id": late.json()["player_id"],
+            "role_id": "normal_villager",
+            "use_last_removed_history": True,
+        },
+    )
+    assert assigned.status_code == 200
+
+    promoted = runtime_game_registry.get(created["id"]).players[late.json()["player_id"]]
+    assert promoted.participant_type == "PLAYER"
+    assert promoted.in_game is True
+    assert promoted.alive is True
+    assert promoted.seat == removed_seat
+    assert promoted.metadata.get("late_joiner") is None
+    assert promoted.metadata.get("replacement_of") == first.json()["player_id"]
+    assert promoted.action_history == [{"round": 0, "action": "OLD_HISTORY"}]
+    assert promoted.role_history[-1]["source"] == "GOD_REPLACEMENT"
+    assert promoted.role_history[-1]["replaced_player_id"] == first.json()["player_id"]

@@ -24,6 +24,7 @@ def serialize_day_vote_state(
         ),
         "survivor_id": state.survivor_id,
         "survivor_replacement_used": state.survivor_replacement_used,
+        "live_votes": [dict(vote) for vote in state.live_votes],
     }
 
 
@@ -67,6 +68,11 @@ def deserialize_day_vote_state(
         ),
         survivor_replacement_used=bool(
             data.get("survivor_replacement_used", False)
+        ),
+        live_votes=tuple(
+            dict(vote)
+            for vote in (data.get("live_votes", ()) or ())
+            if isinstance(vote, dict)
         ),
     )
 

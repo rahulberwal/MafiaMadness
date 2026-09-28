@@ -268,7 +268,8 @@ export interface DayVoteSubmissionResponse {
   round_number: number
   stage: VoteStage
   voter_id: string
-  target_id: string
+  target_id: string | null
+  target_ids: string[]
   submitted_at: string
   updated: boolean
 }
@@ -405,10 +406,15 @@ export function resolveGrannySacrifice(roomCode: string, godToken: string) {
   })
 }
 
-export function submitDayVote(roomCode: string, reconnectToken: string, stage: VoteStage, targetId: string) {
+export function submitDayVote(
+  roomCode: string,
+  reconnectToken: string,
+  stage: VoteStage,
+  targetIds: string[],
+) {
   return request<DayVoteSubmissionResponse>(`/games/${encodeURIComponent(roomCode)}/vote`, {
     method: 'POST',
-    body: JSON.stringify({ reconnect_token: reconnectToken, stage, target_id: targetId }),
+    body: JSON.stringify({ reconnect_token: reconnectToken, stage, target_ids: targetIds }),
   })
 }
 
@@ -448,6 +454,7 @@ export function assignLateRole(
   godToken: string,
   playerId: string,
   roleId: string,
+  useLastRemovedHistory = false,
 ) {
   return request<GodLateRoleAssignmentResponse>(
     `/games/${encodeURIComponent(roomCode)}/god/assign-late-role`,
@@ -457,6 +464,7 @@ export function assignLateRole(
         god_token: godToken,
         player_id: playerId,
         role_id: roleId,
+        use_last_removed_history: useLastRemovedHistory,
       }),
     },
   )

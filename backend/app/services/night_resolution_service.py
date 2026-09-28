@@ -474,6 +474,19 @@ class NightResolutionService:
         effects = self._build_effects(action_resolutions)
         blocked, redirects, protections = self._collect_interaction_state(effects)
 
+        # Persist which players actually received a valid protection during
+        # this night. This marker intentionally survives into the following
+        # DAY so daytime special kills (notably Suicide Bomber) can distinguish
+        # a player saved last night from an ordinary target. It is replaced
+        # at the start of each subsequent night.
+        for player_id, player in self.state.players.items():
+            statuses = self._status_map(player)
+            statuses.pop("protected_last_night", None)
+            player.statuses = statuses
+        for target_id in protections:
+            if target_id in self.state.players:
+                self._set_status(target_id, "protected_last_night", True)
+
         self._resolve_bleeding_bodyguards(queue, protections)
 
         # Shogun retaliates against successful direct Brainwasher/Corruptor/Framer use.

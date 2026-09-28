@@ -466,10 +466,9 @@ NON_NIGHT_ACTIVE_POWERS = {
     "replace_final_vote_slot",
 }
 
-SUICIDE_BOMBER_FORBIDDEN_ROLES = {
-    "king",
-    "joker",
-}
+# King/Joker are handled as special no-target-death cases during daytime
+# interruption resolution. They are intentionally targetable so the Suicide
+# Bomber still consumes its one use and dies alone.
 
 BRAINWASH_FORBIDDEN_ROLES = {
     "cop",
@@ -573,14 +572,10 @@ def _validate_power_specific_targets(
     role_map = _role_definition_map(role_config) if role_config is not None else {}
 
     if intent.action_kind == ActionKind.SUICIDE_BOMBER:
-        for target in targets:
-            if target.current_role in SUICIDE_BOMBER_FORBIDDEN_ROLES:
-                return _invalid(
-                    intent,
-                    "This action has no effect on that target.",
-                    hidden_target_restriction=True,
-                )
-
+        # King/Joker and players protected during the previous night are
+        # handled by the daytime interruption application layer. The action
+        # itself remains valid so the Bomber's one-time power is consumed and
+        # the Bomber dies even when the target is immune.
         return None
 
     if intent.power_id is None:
@@ -707,7 +702,7 @@ def _validate_power_specific_targets(
 
     if intent.power_id == "protect":
         actor = context.players[intent.actor_id]
-        if actor.current_role in {"doctor", "secret_service"}:
+        if actor.current_role == "secret_service":
             if intent.actor_id in intent.target_ids:
                 return _invalid(
                     intent,

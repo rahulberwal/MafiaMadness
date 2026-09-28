@@ -38,7 +38,7 @@ class PlayerSessionService:
     - commit or rollback database transactions
     """
 
-    RECONNECTION_WINDOW_MINUTES = 5
+    RECONNECTION_WINDOW_MINUTES = 10 * 60
 
     def __init__(
         self,
@@ -119,6 +119,36 @@ class PlayerSessionService:
 
         return player_session
 
+    def mark_all_active_sessions_disconnected_for_restart(self) -> int:
+        """Invalidate stale socket connection state after a backend restart.
+
+        A process restart destroys every Socket.IO connection, but the database
+        cannot receive a disconnect callback for those sockets. Treating those
+        rows as still connected would prevent abandoned-game cleanup forever.
+        Reconnection remains possible through the normal reconnect window.
+        """
+        now = self._utc_now()
+        deadline = now + self.reconnection_window
+        sessions = (
+            self.session.query(PlayerSession)
+            .join(GamePlayer, GamePlayer.id == PlayerSession.game_player_id)
+            .join(Game, Game.id == GamePlayer.game_id)
+            .filter(
+                PlayerSession.connected.is_(True),
+                Game.status.not_in({GameStatus.GAME_OVER, GameStatus.CANCELLED}),
+            )
+            .all()
+        )
+
+        for player_session in sessions:
+            player_session.connected = False
+            player_session.disconnected_at = now
+            player_session.reconnect_deadline = deadline
+            if player_session.game_player.in_game:
+                player_session.game_player.connection_state = "DISCONNECTED"
+
+        return len(sessions)
+
     def reconnect(
         self,
         reconnect_token: str,
@@ -136,6 +166,11 @@ class PlayerSessionService:
 
         player = player_session.game_player
         game = player.game
+
+        if player.participant_type == "BANNED":
+            raise PlayerSessionServiceError(
+                "Player is banned from the game."
+            )
 
         if not player.in_game:
             raise PlayerSessionServiceError(

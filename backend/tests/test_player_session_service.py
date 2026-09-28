@@ -91,7 +91,7 @@ def test_disconnect_marks_session_disconnected():
         - player_session.disconnected_at
     )
 
-    assert deadline_delta == timedelta(minutes=5)
+    assert deadline_delta == timedelta(hours=10)
 
 
 def test_disconnect_does_not_reset_existing_reconnect_window():
@@ -404,3 +404,25 @@ def test_get_session_returns_matching_session():
     result = service.get_session("test-token")
 
     assert result is player_session
+
+def test_restart_marks_active_sessions_disconnected_and_keeps_reconnect_window():
+    player = make_game_player()
+    player_session = make_player_session(
+        connected=True,
+        player=player,
+    )
+
+    service, db = make_service(player_session)
+    query = db.query.return_value
+    query.join.return_value = query
+    query.filter.return_value = query
+    query.all.return_value = [player_session]
+
+    count = service.mark_all_active_sessions_disconnected_for_restart()
+
+    assert count == 1
+    assert player_session.connected is False
+    assert player_session.disconnected_at is not None
+    assert player_session.reconnect_deadline is not None
+    assert player.connection_state == "DISCONNECTED"
+    db.commit.assert_not_called()

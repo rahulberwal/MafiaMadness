@@ -330,3 +330,120 @@ input:focus { border-color: #9d2d2d; }
 .public-event-notification .public-event-card {
   pointer-events: none;
 }
+
+
+.roster-sections {
+  display: grid;
+  gap: 0;
+}
+
+.roster-section {
+  border-bottom: 1px solid #25211f;
+}
+
+.roster-section:last-child {
+  border-bottom: 0;
+}
+
+.roster-section-secondary {
+  background: rgba(255,255,255,.012);
+}
+
+.roster-section-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 20px;
+  border-bottom: 1px solid rgba(255,255,255,.055);
+  color: #77706a;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: .18em;
+}
+
+.roster-section-heading strong {
+  color: #a99d95;
+  font-size: 10px;
+}
+
+.vote-checkbox-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.vote-checkbox-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0,1fr) auto;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 11px 12px;
+  border: 1px solid #302b28;
+  background: #0b0b0b;
+  color: #d9cec5;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .02em;
+  text-transform: none;
+  cursor: pointer;
+}
+
+.vote-checkbox-row:hover {
+  border-color: #5c3030;
+  background: rgba(139,48,48,.08);
+}
+
+.vote-checkbox-row input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  accent-color: #b72b2b;
+  cursor: pointer;
+}
+
+.vote-checkbox-row em {
+  color: #a37b7b;
+  font-size: 8px;
+  font-style: normal;
+  font-weight: 800;
+  letter-spacing: .14em;
+}
+
+.live-vote-panel {
+  margin-bottom: 14px;
+}
+
+.live-vote-list {
+  display: grid;
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.live-vote-row {
+  display: grid;
+  grid-template-columns: minmax(100px, .7fr) minmax(0, 1.3fr);
+  gap: 10px;
+  padding: 9px 10px;
+  border: 1px solid rgba(255,255,255,.06);
+  background: rgba(255,255,255,.02);
+  color: #bdb2aa;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.live-vote-row strong {
+  color: #e2d9d2;
+}
+
+.live-vote-row span {
+  color: #a99e96;
+}
+
+@media (max-width: 640px) {
+  .live-vote-row {
+    grid-template-columns: 1fr;
+    gap: 3px;
+  }
+}

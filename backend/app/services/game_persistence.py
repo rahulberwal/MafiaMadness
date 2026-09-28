@@ -17,6 +17,7 @@ from app.models.event_types import (
     ACTION_SUBMITTED,
     PLAYER_JOINED,
     PLAYER_LEFT,
+    PLAYER_BANNED,
     PLAYER_KILLED,
     PLAYER_ELIMINATED,
     PLAYER_RESURRECTED,
@@ -470,6 +471,22 @@ class GamePersistence:
         return self.append_event(
             state=state,
             event_type=PLAYER_LEFT,
+            target_id=player_id,
+        )
+
+    def record_player_banned(
+        self,
+        state: RuntimeGameState,
+        player_id: str,
+    ) -> GameEvent:
+        """Record a God-enforced ban separately from a voluntary leave."""
+        self._get_game_player(
+            game_id=state.game_id,
+            player_id=player_id,
+        )
+        return self.append_event(
+            state=state,
+            event_type=PLAYER_BANNED,
             target_id=player_id,
         )
 

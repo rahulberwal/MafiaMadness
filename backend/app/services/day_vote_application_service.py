@@ -186,6 +186,7 @@ class DayVoteApplicationService:
         voting_state = self.state.day_vote_state
         voting_state.round_number = self.state.phase_state.round_number
         voting_state.active_stage = DayVoteStage.TOP_GROUP.value
+        voting_state.live_votes = ()
         voting_state.top_group_ids = ()
         voting_state.final_candidate_ids = ()
         voting_state.tie_break_candidate_ids = ()
@@ -309,6 +310,7 @@ class DayVoteApplicationService:
             )
 
         voting_state.active_stage = DayVoteStage.FINAL.value
+        voting_state.live_votes = ()
         # Survivor replacement may already have changed the final candidate set.
         # Preserve that authoritative result instead of restoring the original
         # Top Group when Final voting starts.
@@ -643,6 +645,8 @@ class DayVoteApplicationService:
             raise DayVoteApplicationServiceError(
                 "Tie-Break voting is not the active voting stage."
             )
+
+        voting_state.live_votes = ()
 
         return DayVoteStartResponse(
             game_id=self.state.game_id,

@@ -28,6 +28,20 @@ class DayVoteResponse:
     updated: bool
 
 
+@dataclass(frozen=True)
+class DayVoteBatchResponse:
+    """Application-level response for one voter's complete selection."""
+
+    vote_ids: tuple[str, ...]
+    game_id: str
+    round_number: int
+    stage: VoteStage
+    voter_id: str
+    target_ids: tuple[str, ...]
+    submitted_at: datetime
+    updated: bool
+
+
 class DayVoteService:
     """
     Service responsible for storing one player's daytime vote.
@@ -204,4 +218,74 @@ class DayVoteService:
             target_id=target_id,
             submitted_at=vote.submitted_at,
             updated=False,
+        )
+
+
+    def submit_votes(
+        self,
+        *,
+        game_id: str,
+        round_number: int,
+        stage: VoteStage | str,
+        voter_id: str,
+        target_ids: list[str] | tuple[str, ...],
+    ) -> DayVoteBatchResponse:
+        """Replace one voter's complete checkbox selection for a stage."""
+        if not game_id:
+            raise DayVoteServiceError("Game ID is required.")
+        if round_number < 0:
+            raise DayVoteServiceError("Round number cannot be negative.")
+        if not voter_id:
+            raise DayVoteServiceError("Voter ID is required.")
+
+        normalized_targets = tuple(dict.fromkeys(str(target_id) for target_id in target_ids))
+        if not normalized_targets:
+            raise DayVoteServiceError("At least one target is required.")
+
+        vote_stage = self._normalize_stage(stage)
+        self._get_game(game_id)
+        self._get_player(game_id=game_id, player_id=voter_id, label="Voter")
+
+        for target_id in normalized_targets:
+            self._get_player(game_id=game_id, player_id=target_id, label="Target")
+
+        now = self._utc_now()
+        existing_votes = (
+            self.session.query(GameVote)
+            .filter(
+                GameVote.game_id == game_id,
+                GameVote.round_number == round_number,
+                GameVote.stage == vote_stage,
+                GameVote.voter_id == voter_id,
+            )
+            .all()
+        )
+        updated = bool(existing_votes)
+        for vote in existing_votes:
+            self.session.delete(vote)
+
+        created: list[GameVote] = []
+        for target_id in normalized_targets:
+            vote = GameVote(
+                game_id=game_id,
+                round_number=round_number,
+                stage=vote_stage,
+                voter_id=voter_id,
+                target_id=target_id,
+                submitted_at=now,
+            )
+            self.session.add(vote)
+            created.append(vote)
+
+        self.session.flush()
+
+        return DayVoteBatchResponse(
+            vote_ids=tuple(vote.id for vote in created),
+            game_id=game_id,
+            round_number=round_number,
+            stage=vote_stage,
+            voter_id=voter_id,
+            target_ids=normalized_targets,
+            submitted_at=now,
+            updated=updated,
         )

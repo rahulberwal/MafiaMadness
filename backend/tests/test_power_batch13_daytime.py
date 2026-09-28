@@ -137,11 +137,11 @@ def test_suicide_bomber_consumes_its_once_use_when_accepted():
     assert result.updated_player_states["actor"]["powers"]["suicide_bomber"]["uses_remaining"] == 0
 
 
-def test_suicide_bomber_rejects_king_and_joker_targets():
+def test_suicide_bomber_accepts_king_and_joker_targets_for_bomber_only_resolution():
     for role in ("king", "joker"):
         result = resolve("suicide_bomber", "suicide_bomber", target_role=role)
-        assert result.result.outcome == ResolutionOutcome.NO_EFFECT
-        assert result.result.message == "This action has no effect on that target."
+        assert result.result.outcome == ResolutionOutcome.SUCCESS
+        assert result.effects[0].effect_type == "SUICIDE_BOMBER_DAY_INTERRUPTION_REQUESTED"
 
 
 def test_lamb_sacrifice_uses_standard_sacrifice_death_cause():

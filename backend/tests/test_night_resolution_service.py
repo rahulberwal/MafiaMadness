@@ -249,6 +249,19 @@ def test_doctor_protection_prevents_solo_night_kill():
 
     assert result.finalized_deaths == ()
     assert state.players["p2"].alive is True
+    assert state.players["p2"].statuses["protected_last_night"] is True
+
+
+def test_protection_marker_is_created_for_each_supported_save_power():
+    for power_id in ("protect", "save", "save_once", "bodyguard_protect"):
+        state = make_state()
+        add_player(state, "p3", "doctor" if power_id == "protect" else "bodyguard")
+        service = NightResolutionService(state)
+        result = service.resolve((
+            make_power_resolution(power_id=power_id, actor_id="p3", target_ids=("p2",)),
+        ))
+        assert result.finalized_deaths == ()
+        assert state.players["p2"].statuses["protected_last_night"] is True
 
 
 def test_bodyguard_stops_solo_killer_and_bleeds():

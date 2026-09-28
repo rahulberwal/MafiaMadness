@@ -262,7 +262,7 @@ def _validate_voters(
 
     submissions_tuple = tuple(submissions)
 
-    seen_voters: set[str] = set()
+    seen_pairs: set[tuple[str, str]] = set()
 
     for submission in submissions_tuple:
         if not submission.voter_id:
@@ -292,13 +292,14 @@ def _validate_voters(
                 f"Voter '{submission.voter_id}' is dead."
             )
 
-        if submission.voter_id in seen_voters:
+        pair = (submission.voter_id, submission.target_id)
+        if pair in seen_pairs:
             raise DayVoteResolutionError(
-                f"Voter '{submission.voter_id}' submitted more than "
-                "one vote in the same voting stage."
+                f"Voter '{submission.voter_id}' selected target "
+                f"'{submission.target_id}' more than once."
             )
 
-        seen_voters.add(submission.voter_id)
+        seen_pairs.add(pair)
 
     return submissions_tuple
 

@@ -61,7 +61,9 @@ from app.models.event_types import ACTION_SUBMITTED, PLAYER_LEFT
 from app.models.player_session import PlayerSession
 from app.models.vote import GameVote, VoteStage
 from app.models.mafia_vote import MafiaVote, MafiaVoteStage
+from app.engine.runtime_game_registry import RuntimeGameRegistryError
 from app.runtime import runtime_game_registry
+from app.services.runtime_game_rehydration import RuntimeGameRehydrator
 from app.services.game_application_service import (
     GameApplicationService,
     GameApplicationServiceError,
@@ -113,6 +115,24 @@ from app.services.statement_service import (
 
 
 logger = logging.getLogger(__name__)
+
+
+def _get_runtime_game_state(
+    db: Session,
+    game: Game,
+) -> RuntimeGameState:
+    """Return live runtime state, rehydrating it after memory eviction/restart."""
+    try:
+        return runtime_game_registry.get(game.id)
+    except RuntimeGameRegistryError:
+        state = RuntimeGameRehydrator(db, runtime_game_registry).rehydrate_game(
+            game.id
+        )
+        if state is None:
+            raise RuntimeGameRegistryError(
+                f"Runtime state for game '{game.id}' is unavailable."
+            )
+        return state
 
 
 def _log_api_exception(operation: str, exc: Exception, **context: object) -> None:
@@ -207,6 +227,7 @@ class DayVoteStateResponse(BaseModel):
     final_candidate_ids: tuple[str, ...] = ()
     tie_break_candidate_ids: tuple[str, ...] = ()
     survivor_replacement_used: bool = False
+    live_votes: tuple[DayVoteLiveVoteResponse, ...] = ()
 
 
 class SurvivorReplacementRequest(BaseModel):
@@ -244,6 +265,7 @@ class SpectatorStateResponse(BaseModel):
     participant_type: str
     spectators: tuple[PublicPlayerStateResponse, ...]
     active_players: tuple[PublicPlayerStateResponse, ...]
+    inactive_players: tuple[PublicPlayerStateResponse, ...] = ()
     morning_announcement: dict | None = None
     day_interruption: DayInterruptionStateResponse = Field(default_factory=DayInterruptionStateResponse)
     night_resolved: bool = False
@@ -302,6 +324,7 @@ class PlayerGameStateResponse(BaseModel):
     player_count: int
     players: tuple[PublicPlayerStateResponse, ...]
     me: PrivatePlayerStateResponse
+    inactive_players: tuple[PublicPlayerStateResponse, ...] = ()
     day_vote: DayVoteStateResponse = Field(default_factory=DayVoteStateResponse)
     morning_announcement: dict | None = None
     day_interruption: DayInterruptionStateResponse = Field(default_factory=DayInterruptionStateResponse)
@@ -324,6 +347,7 @@ class GodGameStateResponse(BaseModel):
     god_player_id: str | None
     player_count: int
     players: tuple[PrivatePlayerStateResponse, ...]
+    replacement_available: bool = False
     day_vote: DayVoteStateResponse = Field(default_factory=DayVoteStateResponse)
     morning_announcement: dict | None = None
     day_interruption: DayInterruptionStateResponse = Field(default_factory=DayInterruptionStateResponse)
@@ -395,7 +419,14 @@ class StatementResponseModel(BaseModel):
 class DayVoteRequest(BaseModel):
     reconnect_token: str = Field(min_length=1)
     stage: VoteStage
-    target_id: str = Field(min_length=1)
+    target_ids: list[str] = Field(default_factory=list)
+    # Kept temporarily for backward compatibility with older clients/tests.
+    target_id: str | None = None
+
+
+class DayVoteLiveVoteResponse(BaseModel):
+    voter_id: str
+    target_ids: tuple[str, ...] = ()
 
 
 class DayVoteResponseModel(BaseModel):
@@ -405,7 +436,8 @@ class DayVoteResponseModel(BaseModel):
     round_number: int
     stage: VoteStage
     voter_id: str
-    target_id: str
+    target_id: str | None = None
+    target_ids: tuple[str, ...] = ()
     submitted_at: str
     updated: bool
 
@@ -581,6 +613,7 @@ class GodLateRoleAssignmentRequest(BaseModel):
     god_token: str = Field(min_length=1)
     player_id: str = Field(min_length=1)
     role_id: str = Field(min_length=1)
+    use_last_removed_history: bool = False
 
 
 class GodRoundZeroRoleUpdateResponse(BaseModel):
@@ -719,17 +752,26 @@ def _create_reconnect_token() -> tuple[str, str]:
 
 
 def _get_next_available_seat(game: Game) -> int | None:
-    occupied_seats = {
-        player.seat
-        for player in game.players
-        if player.in_game
-    }
+    # Seats are persistent historical identifiers and therefore remain occupied
+    # even after a player is banned/removed or dies. Never reuse one in a new
+    # GamePlayer row. The active-player count, not the numeric seat range,
+    # enforces max_players, so a replacement seat may safely continue above
+    # max_players when every original seat has historical ownership.
+    occupied_seats = {player.seat for player in game.players}
 
-    for seat in range(1, game.max_players + 1):
-        if seat not in occupied_seats:
-            return seat
+    seat = 1
+    while seat in occupied_seats:
+        seat += 1
+    return seat
 
-    return None
+
+def _get_next_spectator_seat(game: Game) -> int:
+    """Allocate a unique historical seat for a spectator/late joiner."""
+    occupied_seats = {player.seat for player in game.players}
+    seat = game.max_players + 1
+    while seat in occupied_seats:
+        seat += 1
+    return seat
 
 
 def _create_runtime_game_state(
@@ -771,6 +813,7 @@ def _create_runtime_player_state(
         death_info=player.death_info,
         connection_state=player.connection_state,
         participant_type=getattr(player, "participant_type", "PLAYER"),
+        metadata=dict(player.player_metadata or {}),
     )
 
 
@@ -783,6 +826,19 @@ def _public_player_state(
         seat=player.seat,
         alive=player.alive,
         in_game=player.in_game,
+    )
+
+
+def _inactive_public_players(runtime_state: RuntimeGameState) -> tuple[PublicPlayerStateResponse, ...]:
+    """Return dead players and late joiners for the secondary roster section."""
+    return tuple(
+        _public_player_state(player)
+        for player in runtime_state.players.values()
+        if player.participant_type != "BANNED"
+        and (
+            (player.participant_type == "PLAYER" and not player.alive and player.in_game)
+            or bool((player.metadata or {}).get("late_joiner"))
+        )
     )
 
 
@@ -1040,6 +1096,17 @@ def _day_vote_state_response(runtime_state: RuntimeGameState) -> DayVoteStateRes
         final_candidate_ids=tuple(voting_state.final_candidate_ids),
         tie_break_candidate_ids=tuple(voting_state.tie_break_candidate_ids),
         survivor_replacement_used=bool(voting_state.survivor_replacement_used),
+        live_votes=tuple(
+            DayVoteLiveVoteResponse(
+                voter_id=str(vote.get("voter_id")),
+                target_ids=tuple(
+                    str(target_id)
+                    for target_id in (vote.get("target_ids") or ())
+                ),
+            )
+            for vote in voting_state.live_votes
+            if vote.get("voter_id")
+        ),
     )
 
 
@@ -1108,6 +1175,9 @@ def get_player_game_state(
             detail="Game not found.",
         )
 
+    if player.participant_type == "BANNED":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Player is banned from the game.")
+
     # Spectators and demigods intentionally have in_game=False while remaining
     # valid connected participants. Only a normal PLAYER who has left should
     # be rejected here.
@@ -1118,7 +1188,7 @@ def get_player_game_state(
         )
 
     try:
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
     except Exception as exc:
         _log_api_exception("get_player_game_state", exc)
         raise HTTPException(
@@ -1147,8 +1217,12 @@ def get_player_game_state(
             active_players=tuple(
                 _public_player_state(candidate)
                 for candidate in runtime_state.players.values()
-                if candidate.participant_type == "PLAYER" and candidate.in_game
+                if candidate.participant_type == "PLAYER"
+                and candidate.in_game
+                and candidate.alive
+                and not bool((candidate.metadata or {}).get("late_joiner"))
             ),
+            inactive_players=_inactive_public_players(runtime_state),
             morning_announcement=runtime_state.metadata.get(
                 "speaker_morning_announcement"
             ),
@@ -1174,7 +1248,15 @@ def get_player_game_state(
             ruleset_version=runtime_state.ruleset_version, role_config_version=runtime_state.role_config_version,
             mode_version=runtime_state.mode_version, max_players=runtime_state.max_players,
             player_count=sum(1 for candidate in runtime_state.players.values() if candidate.participant_type == "PLAYER" and candidate.in_game),
-            players=tuple(_public_player_state(candidate) for candidate in runtime_state.players.values() if candidate.participant_type == "PLAYER" and candidate.in_game),
+            players=tuple(
+                _public_player_state(candidate)
+                for candidate in runtime_state.players.values()
+                if candidate.participant_type == "PLAYER"
+                and candidate.in_game
+                and candidate.alive
+                and not bool((candidate.metadata or {}).get("late_joiner"))
+            ),
+            inactive_players=_inactive_public_players(runtime_state),
             me=_private_player_state(runtime_player, known_group_mafia_ids=known_group_mafia_ids), day_vote=_day_vote_state_response(runtime_state),
             morning_announcement=runtime_state.metadata.get("speaker_morning_announcement"),
             day_interruption=_day_interruption_state_response(runtime_state),
@@ -1185,7 +1267,10 @@ def get_player_game_state(
     public_players = tuple(
         _public_player_state(runtime_player)
         for runtime_player in runtime_state.players.values()
-        if runtime_player.participant_type == "PLAYER" and runtime_player.in_game
+        if runtime_player.participant_type == "PLAYER"
+        and runtime_player.in_game
+        and runtime_player.alive
+        and not bool((runtime_player.metadata or {}).get("late_joiner"))
     )
 
     known_group_mafia_ids = _known_group_mafia_ids_for_player(runtime_player, runtime_state)
@@ -1204,6 +1289,7 @@ def get_player_game_state(
         max_players=runtime_state.max_players,
         player_count=len(public_players),
         players=public_players,
+        inactive_players=_inactive_public_players(runtime_state),
         me=_private_player_state(runtime_player, known_group_mafia_ids=known_group_mafia_ids),
         day_vote=_day_vote_state_response(runtime_state),
         morning_announcement=runtime_state.metadata.get("speaker_morning_announcement"),
@@ -1369,7 +1455,7 @@ def get_god_game_state(
         ) from exc
 
     try:
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
     except Exception as exc:
         _log_api_exception("get_god_game_state", exc)
         raise HTTPException(
@@ -1380,6 +1466,7 @@ def get_god_game_state(
     players = tuple(
         _private_player_state(runtime_player)
         for runtime_player in runtime_state.players.values()
+        if runtime_player.participant_type != "BANNED"
     )
 
     player_count = sum(
@@ -1403,6 +1490,8 @@ def get_god_game_state(
         god_player_id=runtime_state.god_player_id,
         player_count=player_count,
         players=players,
+        replacement_available=bool(runtime_state.metadata.get("last_banned_player_id")),
+        inactive_players=_inactive_public_players(runtime_state),
         day_vote=_day_vote_state_response(runtime_state),
         morning_announcement=runtime_state.metadata.get("speaker_morning_announcement"),
         day_interruption=_day_interruption_state_response(runtime_state),
@@ -1475,13 +1564,12 @@ async def join_game(
             detail="Display name is already in use in this game.",
         )
 
-    seat = _get_next_available_seat(game)
-    if joining_as_spectator and seat is None:
-        occupied = {player.seat for player in game.players}
-        seat = 1
-        while seat in occupied:
-            seat += 1
-    elif seat is None:
+    seat = (
+        _get_next_spectator_seat(game)
+        if joining_as_spectator
+        else _get_next_available_seat(game)
+    )
+    if seat is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="No available seat remains in this game.",
@@ -1497,6 +1585,7 @@ async def join_game(
         in_game=not joining_as_spectator,
         participant_type="SPECTATOR" if joining_as_spectator else "PLAYER",
         connection_state="CONNECTED",
+        player_metadata={"late_joiner": True} if joining_as_spectator else None,
     )
 
     session = PlayerSession(
@@ -1512,7 +1601,7 @@ async def join_game(
         # Flush first so SQLAlchemy assigns the player ID before the persisted
         # PLAYER_JOINED event references the new player.
         db.flush()
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
         event = GamePersistence(db).record_player_joined(
             state=runtime_state,
             player_id=player.id,
@@ -1529,7 +1618,7 @@ async def join_game(
         ) from exc
 
     try:
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
         runtime_state.players[player.id] = _create_runtime_player_state(
             player,
         )
@@ -1596,7 +1685,7 @@ async def start_role_assignment(
         ) from exc
 
     try:
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
     except Exception as exc:
         _log_api_exception("start_role_assignment", exc)
         raise HTTPException(
@@ -1674,7 +1763,7 @@ async def resolve_night(
         ) from exc
 
     try:
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
     except Exception as exc:
         _log_api_exception("resolve_night", exc)
         raise HTTPException(
@@ -2208,7 +2297,7 @@ async def pause_game(
             god_token=request.god_token,
             game_id=game.id,
         )
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
         service = GameApplicationService(
             session=db,
             state=runtime_state,
@@ -2277,7 +2366,7 @@ async def resume_game(
             god_token=request.god_token,
             game_id=game.id,
         )
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
         service = GameApplicationService(
             session=db,
             state=runtime_state,
@@ -2351,7 +2440,7 @@ async def end_game(
             god_token=request.god_token,
             game_id=game.id,
         )
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
         service = GameApplicationService(
             session=db,
             state=runtime_state,
@@ -2419,7 +2508,7 @@ async def cancel_game(
             god_token=request.god_token,
             game_id=game.id,
         )
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
         service = GameApplicationService(
             session=db,
             state=runtime_state,
@@ -2494,7 +2583,7 @@ async def start_morning(
         ) from exc
 
     try:
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
     except Exception as exc:
         _log_api_exception("start_morning", exc)
         raise HTTPException(
@@ -2597,7 +2686,7 @@ async def start_victory_check(
         ) from exc
 
     try:
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
     except Exception as exc:
         _log_api_exception("start_victory_check", exc)
         raise HTTPException(
@@ -2651,7 +2740,7 @@ async def update_participant_type(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Game not found.")
     try:
         GodAuthorizationService(db).authorize(request.god_token, game.id)
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
     except (GodAuthorizationServiceError, Exception) as exc:
         if isinstance(exc, GodAuthorizationServiceError):
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
@@ -2682,22 +2771,25 @@ async def god_remove_player(
     request: GodRemovePlayerRequest,
     db: Session = Depends(get_db),
 ) -> LeaveGameResponse:
-    """Allow the God to remove any active player at any game phase."""
+    """Allow the God to ban/remove a player at any game phase, including LOBBY."""
     normalized_room_code = room_code.strip().upper()
     game = db.query(Game).filter(Game.room_code == normalized_room_code).first()
     if game is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Game not found.")
+    if game.status in {GameStatus.GAME_OVER, GameStatus.CANCELLED}:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Game is no longer active.")
     try:
         GodAuthorizationService(db).authorize(request.god_token, game.id)
     except GodAuthorizationServiceError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
     try:
-        runtime_state = runtime_game_registry.get(game.id)
-        response = PlayerLifecycleService(db).leave_player(
+        runtime_state = _get_runtime_game_state(db, game)
+        response = PlayerLifecycleService(db).ban_player(
             state=runtime_state,
             player_id=request.player_id,
         )
+        GamePersistence(db).synchronize_game(runtime_state)
         db.commit()
     except PlayerLifecycleServiceError as exc:
         db.rollback()
@@ -2733,7 +2825,7 @@ async def assign_late_role(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Game not found.")
     try:
         GodAuthorizationService(db).authorize(request.god_token, game.id)
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
         role_config = load_role_configuration()
         power_config = load_power_configuration()
         validate_configuration_references(role_config, power_config)
@@ -2758,22 +2850,81 @@ async def assign_late_role(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Role is not available in this game mode.")
     if role.unique and any(p.current_role == role.id and p.in_game for p in runtime_state.players.values()):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Unique role '{role.id}' is already assigned.")
+
+    replacement = None
+    if request.use_last_removed_history:
+        replacement_id = runtime_state.metadata.get("last_banned_player_id")
+        if not isinstance(replacement_id, str):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="No recently removed player is available for replacement.")
+        replacement = runtime_state.players.get(replacement_id)
+        if replacement is None or replacement.participant_type != "BANNED":
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="The most recently removed player is no longer available for replacement.")
+
     from app.engine.role_assignment import AssignedRole
     initial = initialize_role_state(AssignedRole(player_id=player.player_id, role_id=role.id), role_config, power_config)
+
+    # A replacement keeps the spectator's account/session identity but inherits
+    # the removed player's role/action history and visual seat. This is the
+    # same continuity principle as a resurrection: the new participant takes
+    # over the old player's game slot without reviving the banned identity.
+    inherited_role_history = list(replacement.role_history or []) if replacement else []
+    inherited_action_history = list(replacement.action_history or []) if replacement else []
+    if replacement:
+        inherited_role_history.append({
+            "role": role.id,
+            "source": "GOD_REPLACEMENT",
+            "replaced_player_id": replacement.player_id,
+        })
+
+        # Preserve the old seat without violating the (game_id, seat) unique
+        # constraint by first moving the banned historical row to a temporary
+        # seat, then assigning its former seat to the replacement.
+        persisted_replacement = (
+            db.query(GamePlayer)
+            .filter(GamePlayer.id == replacement.player_id, GamePlayer.game_id == game.id)
+            .first()
+        )
+        persisted_player = (
+            db.query(GamePlayer)
+            .filter(GamePlayer.id == player.player_id, GamePlayer.game_id == game.id)
+            .first()
+        )
+        if persisted_replacement is None or persisted_player is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Replacement player record not found.")
+        old_seat = replacement.seat
+        temporary_seat = max(
+            [candidate.seat for candidate in runtime_state.players.values()] + [game.max_players]
+        ) + 1000
+        replacement.seat = temporary_seat
+        persisted_replacement.seat = temporary_seat
+        db.flush()
+        player.seat = old_seat
+        persisted_player.seat = old_seat
+        db.flush()
+
     player.participant_type = "PLAYER"
     player.in_game = True
     player.alive = True
-    player.original_role = initial.original_role
+    player.metadata = dict(player.metadata or {})
+    player.metadata.pop("late_joiner", None)
+    if replacement:
+        player.metadata["replacement_of"] = replacement.player_id
+    player.original_role = replacement.original_role if replacement else initial.original_role
     player.current_role = initial.current_role
-    player.original_alignment = initial.original_alignment
+    player.original_alignment = replacement.original_alignment if replacement else initial.original_alignment
     player.current_alignment = initial.current_alignment
     player.team = initial.team
     player.statuses = list(initial.statuses)
     player.powers = initial.powers
-    player.role_history = list(initial.role_history)
-    player.action_history = []
+    player.role_history = inherited_role_history if replacement else list(initial.role_history)
+    player.action_history = inherited_action_history
     player.death_info = None
+    if replacement:
+        runtime_state.metadata["last_banned_player_id"] = None
     GamePersistence(db).synchronize_player(runtime_state, player)
+    GamePersistence(db).synchronize_game(runtime_state)
+    if replacement:
+        GamePersistence(db).synchronize_player(runtime_state, replacement)
     db.commit()
     await publish_game_state(runtime_state)
     return GodLateRoleAssignmentResponse(game_id=game.id, room_code=game.room_code, player_id=player.player_id, role_id=role.id, participant_type=player.participant_type, phase=runtime_state.phase_state.phase.value)
@@ -2795,7 +2946,7 @@ async def update_round_zero_roles(
 
     try:
         GodAuthorizationService(db).authorize(request.god_token, game.id)
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
         rules = load_game_rules()
         role_configuration = load_role_configuration()
         power_configuration = load_power_configuration()
@@ -2895,7 +3046,7 @@ async def setup_roles(
         ) from exc
 
     try:
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
     except Exception as exc:
         _log_api_exception("setup_roles", exc)
         raise HTTPException(
@@ -3025,7 +3176,7 @@ async def start_night(
         ) from exc
 
     try:
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
     except Exception as exc:
         _log_api_exception("start_night", exc)
         raise HTTPException(
@@ -3104,7 +3255,7 @@ async def resolve_victory_check(
         ) from exc
 
     try:
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
     except Exception as exc:
         _log_api_exception("resolve_victory_check", exc)
         raise HTTPException(
@@ -3199,7 +3350,7 @@ async def start_day_vote_top_group(
         ) from exc
 
     try:
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
     except Exception as exc:
         _log_api_exception("start_day_vote_top_group", exc)
         raise HTTPException(
@@ -3284,7 +3435,7 @@ async def resolve_day_vote_top_group(
         ) from exc
 
     try:
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
     except Exception as exc:
         _log_api_exception("resolve_day_vote_top_group", exc)
         raise HTTPException(
@@ -3377,7 +3528,7 @@ async def start_day_vote_final(
         ) from exc
 
     try:
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
     except Exception as exc:
         _log_api_exception("start_day_vote_final", exc)
         raise HTTPException(
@@ -3465,7 +3616,7 @@ async def resolve_day_vote_final(
         ) from exc
 
     try:
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
     except Exception as exc:
         _log_api_exception("resolve_day_vote_final", exc)
         raise HTTPException(
@@ -3560,7 +3711,7 @@ async def start_day_vote_tie_break(
         ) from exc
 
     try:
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
     except Exception as exc:
         _log_api_exception("start_day_vote_tie_break", exc)
         raise HTTPException(
@@ -3648,7 +3799,7 @@ async def resolve_day_vote_tie_break(
         ) from exc
 
     try:
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
     except Exception as exc:
         _log_api_exception("resolve_day_vote_tie_break", exc)
         raise HTTPException(
@@ -3741,7 +3892,7 @@ async def resolve_day_interruption(
         ) from exc
 
     try:
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
     except Exception as exc:
         _log_api_exception("resolve_day_interruption", exc)
         raise HTTPException(
@@ -3849,7 +4000,7 @@ async def complete_day_vote(
         )
 
     try:
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
     except Exception as exc:
         _log_api_exception("complete_day_vote", exc)
         raise HTTPException(
@@ -3960,7 +4111,7 @@ async def submit_survivor_replacement(
         )
 
     try:
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
     except Exception as exc:
         _log_api_exception("submit_survivor_replacement", exc)
         raise HTTPException(
@@ -4125,7 +4276,7 @@ async def submit_day_vote(
         )
 
     try:
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
     except Exception as exc:
         _log_api_exception("submit_day_vote", exc)
         raise HTTPException(
@@ -4184,7 +4335,7 @@ async def submit_day_vote(
             detail="Daytime voting is not open right now.",
         )
 
-    if request.stage != voting_state.active_stage:
+    if request.stage.value != voting_state.active_stage:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
@@ -4193,28 +4344,48 @@ async def submit_day_vote(
             ),
         )
 
-    if request.target_id not in _legal_day_vote_candidate_ids(runtime_state):
+    selected_target_ids = list(request.target_ids)
+    if not selected_target_ids and request.target_id:
+        selected_target_ids = [request.target_id]
+
+    # Checkbox voting permits any number of legal candidates, including self.
+    # Duplicate IDs are meaningless and are rejected rather than counted twice.
+    if not selected_target_ids:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Select at least one player to vote for.",
+        )
+    if len(selected_target_ids) != len(set(selected_target_ids)):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A player cannot be selected more than once.",
+        )
+
+    legal_candidates = set(_legal_day_vote_candidate_ids(runtime_state))
+    illegal_targets = [
+        target_id for target_id in selected_target_ids
+        if target_id not in legal_candidates
+    ]
+    if illegal_targets:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
-                "Selected target is not a legal candidate "
-                "for this voting stage."
+                "Selected target(s) are not legal candidates for this "
+                "voting stage: " + ", ".join(illegal_targets)
             ),
         )
 
     service = DayVoteService(db)
 
     try:
-        response = service.submit_vote(
+        response = service.submit_votes(
             game_id=game.id,
             round_number=runtime_state.phase_state.round_number,
             stage=request.stage,
             voter_id=player.id,
-            target_id=request.target_id,
+            target_ids=selected_target_ids,
         )
-        # Keep one personal-history entry for the player's current vote at a
-        # given round/stage. Replacing a vote replaces the corresponding
-        # history entry rather than creating a misleading duplicate.
+
         history = list(runtime_player.action_history or [])
         history = [
             item for item in history
@@ -4229,9 +4400,9 @@ async def submit_day_vote(
             outcome=ResolutionOutcome.SUCCESS,
             actor_id=runtime_player.player_id,
             action_kind=ActionKind.DAY_VOTE,
-            target_ids=(request.target_id,),
-            successful_targets=(request.target_id,),
-            message="Day vote submitted.",
+            target_ids=tuple(selected_target_ids),
+            successful_targets=tuple(selected_target_ids),
+            message="Day votes submitted.",
         )
         history.append(
             build_action_history_entry(
@@ -4240,10 +4411,25 @@ async def submit_day_vote(
                 round_number=runtime_state.phase_state.round_number,
                 phase=runtime_state.phase_state.phase.value,
                 result=vote_result,
-                metadata={"stage": request.stage},
+                metadata={"stage": request.stage, "target_ids": list(selected_target_ids)},
             )
         )
         runtime_player.action_history = history
+
+        # Keep the current selections in runtime state so REST, Socket.IO, and
+        # post-restart rehydration all expose the same live vote picture.
+        current_votes = [
+            dict(vote) for vote in runtime_state.day_vote_state.live_votes
+            if vote.get("voter_id") != player.id
+        ]
+        current_votes.append({
+            "voter_id": player.id,
+            "target_ids": list(selected_target_ids),
+            "stage": request.stage.value,
+        })
+        runtime_state.day_vote_state.live_votes = tuple(current_votes)
+
+        GamePersistence(db).synchronize_state(runtime_state)
         GamePersistence(db).synchronize_player(runtime_state, runtime_player)
         db.commit()
     except DayVoteServiceError as exc:
@@ -4263,13 +4449,14 @@ async def submit_day_vote(
     await publish_game_state(runtime_state)
 
     return DayVoteResponseModel(
-        vote_id=response.vote_id,
+        vote_id=response.vote_ids[0] if response.vote_ids else None,
         game_id=response.game_id,
         room_code=game.room_code,
         round_number=response.round_number,
         stage=response.stage,
         voter_id=response.voter_id,
-        target_id=response.target_id,
+        target_id=response.target_ids[0] if response.target_ids else None,
+        target_ids=tuple(response.target_ids),
         submitted_at=response.submitted_at.isoformat(),
         updated=response.updated,
     )
@@ -4363,7 +4550,7 @@ def get_mafia_vote_state(
     game = player.game
     if game.room_code != normalized_room_code:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Game not found.")
-    runtime_state = runtime_game_registry.get(game.id)
+    runtime_state = _get_runtime_game_state(db, game)
     runtime_player = runtime_state.players.get(player.id)
     if runtime_player is None or runtime_player.team != "GROUP_MAFIA" or not runtime_player.alive or not runtime_player.in_game:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only living Group Mafia players can access the Mafia vote.")
@@ -4390,7 +4577,7 @@ def submit_mafia_vote(
     game = player.game
     if game.room_code != normalized_room_code:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Game not found.")
-    runtime_state = runtime_game_registry.get(game.id)
+    runtime_state = _get_runtime_game_state(db, game)
     actor = runtime_state.players.get(player.id)
     if actor is None or actor.team != "GROUP_MAFIA" or not actor.alive or not actor.in_game:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only living Group Mafia players can submit the Mafia vote.")
@@ -4450,7 +4637,7 @@ def resolve_mafia_vote(
         GodAuthorizationService(db).authorize(request.god_token, game.id)
     except GodAuthorizationServiceError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-    runtime_state = runtime_game_registry.get(game.id)
+    runtime_state = _get_runtime_game_state(db, game)
     if runtime_state.phase_state.phase != GamePhase.NIGHT:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Group Mafia voting is only available during NIGHT.")
     players = _mafia_vote_players(runtime_state)
@@ -4553,7 +4740,7 @@ def get_granny_sacrifice_state(
     game = player.game
     if game.room_code != normalized_room_code:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Game not found.")
-    runtime_state = runtime_game_registry.get(game.id)
+    runtime_state = _get_runtime_game_state(db, game)
     actor = runtime_state.players.get(player.id)
     if actor is None or actor.team != "GROUP_MAFIA" or not actor.alive or not actor.in_game:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only living Group Mafia players can access the sacrifice vote.")
@@ -4580,7 +4767,7 @@ def submit_granny_sacrifice_vote(
     game = player.game
     if game.room_code != normalized_room_code:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Game not found.")
-    runtime_state = runtime_game_registry.get(game.id)
+    runtime_state = _get_runtime_game_state(db, game)
     actor = runtime_state.players.get(player.id)
     if actor is None or actor.team != "GROUP_MAFIA" or not actor.alive or not actor.in_game:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only living Group Mafia players can submit the sacrifice vote.")
@@ -4623,7 +4810,7 @@ def get_god_granny_sacrifice_state(
         GodAuthorizationService(db).authorize(god_token, game.id)
     except GodAuthorizationServiceError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-    runtime_state = runtime_game_registry.get(game.id)
+    runtime_state = _get_runtime_game_state(db, game)
     return _granny_sacrifice_state(runtime_state)
 
 
@@ -4644,7 +4831,7 @@ async def resolve_granny_sacrifice(
         GodAuthorizationService(db).authorize(request.god_token, game.id)
     except GodAuthorizationServiceError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-    runtime_state = runtime_game_registry.get(game.id)
+    runtime_state = _get_runtime_game_state(db, game)
     pending = runtime_state.metadata.get("granny_sacrifice_pending")
     if not isinstance(pending, dict) or pending.get("resolved"):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="No pending Granny sacrifice vote exists.")
@@ -4743,7 +4930,7 @@ def disconnect_game(
         ) from exc
 
     try:
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
         runtime_player = runtime_state.players.get(player.id)
         if runtime_player is None:
             raise RuntimeError("Runtime player state is unavailable.")
@@ -4812,7 +4999,7 @@ def reconnect_game(
         ) from exc
 
     try:
-        runtime_state = runtime_game_registry.get(response.game_id)
+        runtime_state = _get_runtime_game_state(db, game)
         runtime_player = runtime_state.players.get(response.player_id)
         if runtime_player is None:
             raise RuntimeError("Runtime player state is unavailable.")
@@ -4870,7 +5057,7 @@ async def leave_game(
 
     try:
         response = service.leave_player(
-            state=runtime_game_registry.get(game.id),
+            state=_get_runtime_game_state(db, game),
             player_id=player.id,
         )
         db.commit()
@@ -4949,7 +5136,7 @@ async def submit_player_action(
         )
 
     try:
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
     except Exception as exc:
         _log_api_exception("submit_player_action", exc)
         raise HTTPException(
@@ -5141,7 +5328,7 @@ async def submit_statement(
         )
 
     try:
-        runtime_state = runtime_game_registry.get(game.id)
+        runtime_state = _get_runtime_game_state(db, game)
         response = StatementService(db).submit_statement(
             runtime_state,
             player_id=player.id,

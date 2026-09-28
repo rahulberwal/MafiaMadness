@@ -477,14 +477,15 @@ def test_joker_hunter_and_assassin_are_real_night_killers():
     assert {d.victim_id for d in result.finalized_deaths} == {"joker", "victim"}
 
 
-def test_doctor_and_secret_service_cannot_protect_themselves():
+def test_doctor_can_protect_themselves_but_secret_service_cannot():
     state = runtime_state(
         ("doctor", "doctor"),
         ("secret", "secret_service"),
     )
     doctor = resolve_action(state, "doctor", "protect", ("doctor",))
     secret = resolve_action(state, "secret", "protect", ("secret",))
-    assert doctor.result.outcome == ResolutionOutcome.INVALID
+    assert doctor.result.outcome == ResolutionOutcome.SUCCESS
+    assert doctor.effects[0].effect_type == "PLAYER_PROTECTED"
     assert secret.result.outcome == ResolutionOutcome.INVALID
 
 

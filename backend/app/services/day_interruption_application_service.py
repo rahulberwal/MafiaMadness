@@ -298,16 +298,36 @@ class DayInterruptionApplicationService:
                 )
             )
         elif request.kind == DayInterruptionKind.SUICIDE_BOMBER:
+            target = self.state.players.get(request.target_id)
+            if target is None:
+                raise DayInterruptionApplicationServiceError(
+                    f"Suicide Bomber target '{request.target_id}' does not exist."
+                )
+
+            target_role = target.current_role
+            target_protected_last_night = bool(
+                isinstance(target.statuses, dict)
+                and target.statuses.get("protected_last_night")
+            )
+            target_immune = target_role in {"king", "joker"} or target_protected_last_night
+
             bomber_death, target_death = create_suicide_bomber_event(
                 bomber_id=request.actor_id,
                 target_id=request.target_id,
                 metadata={
                     "game_id": self.state.game_id,
                     "round_number": self.state.phase_state.round_number,
+                    "target_immune": target_immune,
+                    "target_immune_reason": (
+                        "KING_OR_JOKER" if target_role in {"king", "joker"}
+                        else "PROTECTED_LAST_NIGHT" if target_protected_last_night
+                        else None
+                    ),
                 },
             )
             queue.enqueue(bomber_death)
-            queue.enqueue(target_death)
+            if not target_immune:
+                queue.enqueue(target_death)
         else:
             raise DayInterruptionApplicationServiceError(
                 f"Unsupported daytime interruption kind '{request.kind.value}'."

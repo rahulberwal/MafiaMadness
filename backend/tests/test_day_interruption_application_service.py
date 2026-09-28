@@ -136,6 +136,131 @@ def test_suicide_bomber_resolution_kills_bomber_and_target(monkeypatch):
     service.persistence.record_player_transformed.assert_not_called()
 
 
+
+def test_suicide_bomber_targeting_king_kills_only_bomber(monkeypatch):
+    state = make_state()
+    session = MagicMock()
+    service = DayInterruptionApplicationService(session=session, state=state)
+    service.persistence = MagicMock()
+
+    class FakeGameApplicationService:
+        def __init__(self, session, state):
+            self.state = state
+        def evaluate_victory_after_elimination(self):
+            return fake_evaluate_victory_after_elimination(self.state)
+        def start_night(self):
+            self.state.phase_state = PhaseState(GamePhase.NIGHT, self.state.phase_state.round_number)
+
+    monkeypatch.setattr(
+        "app.services.day_interruption_application_service.GameApplicationService",
+        FakeGameApplicationService,
+    )
+    register(service, DayInterruptionRequest("king-sb", "sb", DayInterruptionKind.SUICIDE_BOMBER, "king", 1.0))
+    response = service.resolve_pending()
+
+    assert response.resolution.winning_request_id == "king-sb"
+    assert state.players["sb"].alive is False
+    assert state.players["king"].alive is True
+    assert service.persistence.record_player_killed.call_count == 1
+
+
+def test_suicide_bomber_targeting_joker_kills_only_bomber(monkeypatch):
+    state = make_state()
+    state.players["target"].current_role = "joker"
+    state.players["target"].original_role = "joker"
+    session = MagicMock()
+    service = DayInterruptionApplicationService(session=session, state=state)
+    service.persistence = MagicMock()
+
+    class FakeGameApplicationService:
+        def __init__(self, session, state):
+            self.state = state
+        def evaluate_victory_after_elimination(self):
+            return fake_evaluate_victory_after_elimination(self.state)
+        def start_night(self):
+            self.state.phase_state = PhaseState(GamePhase.NIGHT, self.state.phase_state.round_number)
+
+    monkeypatch.setattr(
+        "app.services.day_interruption_application_service.GameApplicationService",
+        FakeGameApplicationService,
+    )
+    register(service, DayInterruptionRequest("joker-sb", "sb", DayInterruptionKind.SUICIDE_BOMBER, "target", 1.0))
+    service.resolve_pending()
+
+    assert state.players["sb"].alive is False
+    assert state.players["target"].alive is True
+    assert service.persistence.record_player_killed.call_count == 1
+
+
+@pytest.mark.parametrize("protection_power", [
+    "protect",
+    "save",
+    "bodyguard_protect",
+    "save_once",
+])
+def test_suicide_bomber_target_saved_last_night_kills_only_bomber(monkeypatch, protection_power):
+    state = make_state()
+    state.players["target"].statuses = {"protected_last_night": True}
+    session = MagicMock()
+    service = DayInterruptionApplicationService(session=session, state=state)
+    service.persistence = MagicMock()
+
+    class FakeGameApplicationService:
+        def __init__(self, session, state):
+            self.state = state
+        def evaluate_victory_after_elimination(self):
+            return fake_evaluate_victory_after_elimination(self.state)
+        def start_night(self):
+            self.state.phase_state = PhaseState(GamePhase.NIGHT, self.state.phase_state.round_number)
+
+    monkeypatch.setattr(
+        "app.services.day_interruption_application_service.GameApplicationService",
+        FakeGameApplicationService,
+    )
+    # The protection_power parameter documents the four supported saving
+    # sources; the application layer consumes the common protected-last-night
+    # marker produced by NightResolutionService for all of them.
+    assert protection_power in {"protect", "save", "bodyguard_protect", "save_once"}
+    register(service, DayInterruptionRequest(
+        f"saved-{protection_power}", "sb", DayInterruptionKind.SUICIDE_BOMBER, "target", 1.0
+    ))
+    service.resolve_pending()
+
+    assert state.players["sb"].alive is False
+    assert state.players["target"].alive is True
+    assert service.persistence.record_player_killed.call_count == 1
+
+
+def test_suicide_bomber_can_kill_king_after_king_activated_as_normal_villager(monkeypatch):
+    state = make_state()
+    state.players["king"].current_role = "normal_villager"
+    state.players["king"].current_alignment = "VILLAGER"
+    state.players["king"].team = "VILLAGER"
+    state.players["king"].powers = {}
+    session = MagicMock()
+    service = DayInterruptionApplicationService(session=session, state=state)
+    service.persistence = MagicMock()
+
+    class FakeGameApplicationService:
+        def __init__(self, session, state):
+            self.state = state
+        def evaluate_victory_after_elimination(self):
+            return fake_evaluate_victory_after_elimination(self.state)
+        def start_night(self):
+            self.state.phase_state = PhaseState(GamePhase.NIGHT, self.state.phase_state.round_number)
+
+    monkeypatch.setattr(
+        "app.services.day_interruption_application_service.GameApplicationService",
+        FakeGameApplicationService,
+    )
+    register(service, DayInterruptionRequest("activated-king-sb", "sb", DayInterruptionKind.SUICIDE_BOMBER, "king", 1.0))
+    service.resolve_pending()
+
+    assert state.players["sb"].alive is False
+    assert state.players["king"].alive is False
+    assert service.persistence.record_player_killed.call_count == 2
+
+
 def test_simultaneous_king_and_sb_waits_for_god(monkeypatch):
     state = make_state()
     session = MagicMock()

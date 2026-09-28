@@ -17,6 +17,7 @@ class DayVoteState:
     pollster_selected_ids: tuple[str, ...] | None = None
     survivor_id: str | None = None
     survivor_replacement_used: bool = False
+    live_votes: tuple[dict[str, object], ...] = ()
 
 
 

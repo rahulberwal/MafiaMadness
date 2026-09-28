@@ -29,7 +29,7 @@ import {
   getGrannySacrificeState, submitGrannySacrificeVote, getGodGrannySacrificeState, resolveGrannySacrifice,
 } from './api/games'
 import { connectGameSocket } from './socket/socket'
-import type { ActionKind, GameMode, GodGameState, JsonObject, JsonValue, PlayerGameState, SpectatorGameState, RoleAssignment, VoteStage, PublicGameEvent, PersonalActionHistoryEntry } from './types/game'
+import type { ActionKind, GameMode, GodGameState, PublicPlayerState, JsonObject, JsonValue, PlayerGameState, SpectatorGameState, RoleAssignment, VoteStage, PublicGameEvent, PersonalActionHistoryEntry } from './types/game'
 import { getRolesForMode } from './config/roles'
 import './App.css'
 
@@ -97,6 +97,37 @@ function isInteractiveControlFocused() {
 
 function isGodState(state: LiveState | null): state is GodGameState {
   return Boolean(state && 'god_player_id' in state && !('me' in state))
+}
+
+/**
+ * God state contains the complete non-banned roster in `players`.
+ * Derive the secondary roster from that authoritative list as a fallback
+ * so a live state payload can never temporarily hide dead/late players
+ * merely because its denormalized `inactive_players` field is stale/missing.
+ */
+function getGodInactivePlayers(state: GodGameState | null): PublicPlayerState[] {
+  if (!state) return []
+
+  const byId = new Map<string, PublicPlayerState>()
+  for (const player of state.inactive_players ?? []) {
+    byId.set(player.player_id, player)
+  }
+
+  for (const player of state.players) {
+    const isDead = player.participant_type === 'PLAYER' && player.in_game && !player.alive
+    const isLateJoiner = player.participant_type === 'SPECTATOR'
+    if ((isDead || isLateJoiner) && !byId.has(player.player_id)) {
+      byId.set(player.player_id, {
+        player_id: player.player_id,
+        display_name: player.display_name,
+        seat: player.seat,
+        alive: player.alive,
+        in_game: player.in_game,
+      })
+    }
+  }
+
+  return Array.from(byId.values())
 }
 
 
@@ -190,13 +221,44 @@ function App() {
     // Keep a lightweight REST sync running so every player sees the same
     // authoritative phase, roster and voting candidates even when an event is
     // not emitted or a socket event is missed.
+    const recoverConnection = () => {
+      if (cancelled) return
+      if (document.visibilityState === 'visible' && !socket.connected) {
+        socket.connect()
+      }
+      if (document.visibilityState === 'visible') {
+        void loadInitialState()
+      }
+    }
+
+    const handleVisibilityChange = () => {
+      // Never disconnect because a tab becomes hidden. Browsers may throttle
+      // background work, so refresh/reconnect immediately when the player
+      // returns to the game.
+      if (document.visibilityState === 'visible') {
+        recoverConnection()
+      }
+    }
+
+    const handleNetworkOnline = () => recoverConnection()
+
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    window.addEventListener('online', handleNetworkOnline)
+
     const syncInterval = window.setInterval(() => {
-      void loadInitialState()
+      // Background tabs are commonly throttled by browsers. The socket remains
+      // the primary realtime channel; REST polling is only a visible-tab
+      // consistency fallback.
+      if (document.visibilityState === 'visible') {
+        void loadInitialState()
+      }
     }, 1500)
 
     return () => {
       cancelled = true
       window.clearInterval(syncInterval)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+      window.removeEventListener('online', handleNetworkOnline)
       socket.disconnect()
       setSocketConnected(false)
       setPublicEvents([])
@@ -487,23 +549,98 @@ function LobbyHeader({ label, roomCode, phase }: { label: string; roomCode: stri
   )
 }
 
-type RosterPlayer = { player_id: string; display_name: string; seat: number; alive: boolean; in_game: boolean; connection_state?: string; current_role?: string | null }
+type RosterPlayer = {
+  player_id: string
+  display_name: string
+  seat: number
+  alive: boolean
+  in_game: boolean
+  connection_state?: string
+  current_role?: string | null
+  participant_type?: string
+}
 
-function PlayerList({ players, privateView }: { players: RosterPlayer[]; privateView: boolean }) {
+function PlayerList({
+  players,
+  privateView,
+  compactSeats = false,
+}: {
+  players: RosterPlayer[]
+  privateView: boolean
+  compactSeats?: boolean
+}) {
   return (
     <div className="player-list">
-      {players.length === 0 && <div className="empty-state">Waiting for players to join…</div>}
-      {players.map((player) => (
+      {players.length === 0 && <div className="empty-state">No players in this section.</div>}
+      {players.map((player, index) => (
         <div className="player-row" key={player.player_id}>
-          <span className="seat">{String(player.seat).padStart(2, '0')}</span>
+          <span className="seat">{String(compactSeats ? index + 1 : player.seat).padStart(2, '0')}</span>
           <span className="player-name">{player.display_name}</span>
-          <span className={`player-status ${player.connection_state === 'CONNECTED' ? 'connected' : ''}`}>
-            {player.connection_state === 'CONNECTED' ? 'ONLINE' : player.in_game ? 'IN GAME' : 'LEFT'}
-          </span>
-          {privateView && <span className="player-role">{player.current_role ?? 'UNASSIGNED'}</span>}
-          <span className={`alive-dot ${player.alive ? 'alive' : 'dead'}`} />
+          {privateView && (
+            <>
+              <span className={`player-status ${player.connection_state === 'CONNECTED' ? 'connected' : ''}`}>
+                {player.connection_state === 'CONNECTED' ? 'ONLINE' : player.in_game ? 'IN GAME' : player.alive ? 'WAITING' : 'DEAD'}
+              </span>
+              <span className="player-role">{player.current_role ?? 'UNASSIGNED'}</span>
+            </>
+          )}
+          <span className={`alive-dot ${player.alive && player.in_game ? 'alive' : 'dead'}`} />
         </div>
       ))}
+    </div>
+  )
+}
+
+function PlayerRosterSections({
+  activePlayers,
+  inactivePlayers,
+  privateView,
+}: {
+  activePlayers: RosterPlayer[]
+  inactivePlayers: RosterPlayer[]
+  privateView: boolean
+}) {
+  return (
+    <div className="roster-sections">
+      <div className="roster-section">
+        <div className="roster-section-heading">
+          <span>ACTIVE / ALIVE</span>
+          <strong>{activePlayers.length}</strong>
+        </div>
+        <PlayerList players={activePlayers} privateView={privateView} compactSeats />
+      </div>
+      <div className="roster-section roster-section-secondary">
+        <div className="roster-section-heading">
+          <span>DEAD / LATE JOINERS</span>
+          <strong>{inactivePlayers.length}</strong>
+        </div>
+        <PlayerList players={inactivePlayers} privateView={privateView} />
+      </div>
+    </div>
+  )
+}
+
+function LiveVotePanel({
+  liveVotes,
+  players,
+}: {
+  liveVotes: Array<{ voter_id: string; target_ids: string[] }>
+  players: RosterPlayer[]
+}) {
+  if (!liveVotes.length) return null
+  const name = (id: string) => players.find((player) => player.player_id === id)?.display_name ?? id
+
+  return (
+    <div className="vote-result live-vote-panel">
+      <div className="vote-result-title">LIVE VOTES · WHO VOTED FOR WHOM</div>
+      <div className="live-vote-list">
+        {liveVotes.map((vote) => (
+          <div className="live-vote-row" key={vote.voter_id}>
+            <strong>{name(vote.voter_id)}</strong>
+            <span>→ {vote.target_ids.map(name).join(', ') || 'No selection'}</span>
+          </div>
+        ))}
+      </div>
     </div>
   )
 }
@@ -532,6 +669,7 @@ function GodLobby({
 }) {
   const [assignments, setAssignments] = useState<Record<string, string>>({})
   const [lateSelectedRoles, setLateSelectedRoles] = useState<Record<string, string>>({})
+  const [lateUseHistory, setLateUseHistory] = useState<Record<string, boolean>>({})
 
   useEffect(() => {
     if (!state) return
@@ -621,10 +759,21 @@ function GodLobby({
       <div className="lobby-grid">
         <section className="lobby-card roster-card">
           <div className="card-heading"><span>PLAYERS</span><strong>{state?.player_count ?? 0} / {state?.max_players ?? '—'}</strong></div>
-          <PlayerList players={state?.players ?? []} privateView />
+          <PlayerRosterSections
+            activePlayers={state?.players.filter((player) => player.participant_type === 'PLAYER' && player.in_game && player.alive) ?? []}
+            inactivePlayers={getGodInactivePlayers(state)}
+            privateView
+          />
         </section>
         <aside className="lobby-card control-card">
           <div className="card-heading"><span>GAME STATUS</span></div>
+          {state && (
+            <GodRemovePlayerPanel state={state} roomCode={roomCode} godToken={godToken} onRefresh={async () => {
+              if (!roomCode || !godToken) return
+              const refreshed = await getGodGameState(roomCode, godToken)
+              onState(normalizeLiveState(refreshed))
+            }} />
+          )}
           <div className="stat-line"><span>Phase</span><strong>{state?.phase ?? 'LOADING'}</strong></div>
           <div className="stat-line"><span>Round</span><strong>{state?.round_number ?? '—'}</strong></div>
           <div className="stat-line"><span>Mode</span><strong>{state?.mode ?? '—'}</strong></div>
@@ -671,14 +820,16 @@ function GodLobby({
               </button>
             </>
           )}
-          {state?.phase === 'ROLE_ASSIGNMENT' && lateSpectators.length > 0 && (
+          {state && lateSpectators.length > 0 && (
             <LateJoinerGodPanel
-              state={state}
+              state={state!}
               spectators={lateSpectators}
               assignments={assignments}
               committedUniqueRoleIds={committedUniqueRoleIds}
               selectedRoles={lateSelectedRoles}
               onSelectedRolesChange={applyLateSelectedRoles}
+              useHistory={lateUseHistory}
+              onUseHistoryChange={setLateUseHistory}
               roomCode={roomCode}
               godToken={godToken}
               busy={busy}
@@ -813,6 +964,7 @@ function GodGameScreen({
   const interruption = state.day_interruption
   const [nightResolvedOverride, setNightResolvedOverride] = useState(false)
   const [lateSelectedRoles, setLateSelectedRoles] = useState<Record<string, string>>({})
+  const [lateUseHistory, setLateUseHistory] = useState<Record<string, boolean>>({})
 
   const roleOptions = getRolesForMode(state.mode)
 
@@ -895,7 +1047,11 @@ function GodGameScreen({
       <div className="lobby-grid">
         <section className="lobby-card roster-card">
           <div className="card-heading"><span>PLAYERS</span><strong>{state.player_count} / {state.max_players}</strong></div>
-          <PlayerList players={state.players} privateView />
+          <PlayerRosterSections
+            activePlayers={state.players.filter((player) => player.participant_type === 'PLAYER' && player.in_game && player.alive)}
+            inactivePlayers={getGodInactivePlayers(state)}
+            privateView
+          />
         </section>
         <aside className="lobby-card control-card">
           <PhaseCard state={state} />
@@ -971,6 +1127,8 @@ function GodGameScreen({
               committedUniqueRoleIds={committedUniqueRoleIds}
               selectedRoles={lateSelectedRoles}
               onSelectedRolesChange={setLateSelectedRoles}
+              useHistory={lateUseHistory}
+              onUseHistoryChange={setLateUseHistory}
               roomCode={roomCode}
               godToken={godToken}
               busy={busy}
@@ -1182,6 +1340,7 @@ function DayVoteGodControls({
         <span>DAY VOTING</span>
         <strong>{stage ? stage.replace('_', ' ') : 'NOT STARTED'}</strong>
       </div>
+      <LiveVotePanel liveVotes={vote.live_votes ?? []} players={state.players} />
 
       {!stage && vote.top_group_ids.length === 0 && (
         <button className="primary-button full" disabled={busy} onClick={() => void runVoteAction(startDayVoteTopGroup)}>
@@ -1529,7 +1688,7 @@ function PlayerActionPanel({ state, roomCode }: { state: PlayerGameState; roomCo
       effective === 'king_elimination'
       || effective === 'suicide_bomber'
       || effective === 'group_mafia_kill'
-      || effective === 'protect'
+      || (effective === 'protect' && me.current_role === 'secret_service')
       || effective === 'steal_power'
       || effective === 'control_power'
     )
@@ -1907,7 +2066,11 @@ function PlayerGameScreen({
       <div className="lobby-grid">
         <section className="lobby-card roster-card">
           <div className="card-heading"><span>PLAYERS</span><strong>{state.player_count} / {state.max_players}</strong></div>
-          <PlayerList players={state.players} privateView={false} />
+          <PlayerRosterSections
+            activePlayers={state.players.filter((player) => player.alive && player.in_game)}
+            inactivePlayers={state.inactive_players ?? []}
+            privateView={false}
+          />
         </section>
         <aside className="lobby-card control-card">
           <PhaseCard state={state} role={me.current_role} />
@@ -1971,7 +2134,7 @@ function PlayerGameScreen({
 
 
 function LateJoinerGodPanel({
-  state, spectators, assignments, committedUniqueRoleIds, selectedRoles, onSelectedRolesChange, roomCode, godToken, busy, onError, onBusy,
+  state, spectators, assignments, committedUniqueRoleIds, selectedRoles, onSelectedRolesChange, useHistory, onUseHistoryChange, roomCode, godToken, busy, onError, onBusy,
 }: {
   state: GodGameState
   spectators: Array<GodGameState['players'][number]>
@@ -1979,6 +2142,8 @@ function LateJoinerGodPanel({
   committedUniqueRoleIds: Set<string>
   selectedRoles: Record<string, string>
   onSelectedRolesChange: (value: Record<string, string>) => void
+  useHistory: Record<string, boolean>
+  onUseHistoryChange: (value: Record<string, boolean>) => void
   roomCode: string | null
   godToken: string | null
   busy: boolean
@@ -2019,8 +2184,9 @@ function LateJoinerGodPanel({
     onError(null)
     onBusy(true)
     try {
-      await assignLateRole(roomCode, godToken, playerId, roleId)
+      await assignLateRole(roomCode, godToken, playerId, roleId, Boolean(useHistory[playerId]))
       onSelectedRolesChange({ ...selectedRoles, [playerId]: '' })
+      onUseHistoryChange({ ...useHistory, [playerId]: false })
     } catch (caught) {
       onError(caught instanceof Error ? caught.message : 'Unable to assign the late role.')
     } finally {
@@ -2069,6 +2235,20 @@ function LateJoinerGodPanel({
                 )
               })}
             </select>
+            {state.replacement_available && (
+              <label className="vote-checkbox-row late-history-toggle">
+                <input
+                  type="checkbox"
+                  checked={Boolean(useHistory[player.player_id])}
+                  disabled={busy}
+                  onChange={(event) => onUseHistoryChange({
+                    ...useHistory,
+                    [player.player_id]: event.target.checked,
+                  })}
+                />
+                <span>Inherit the most recently removed player's history</span>
+              </label>
+            )}
             <button
               className="secondary-button"
               disabled={busy || !selectedRoles[player.player_id]}
@@ -2090,8 +2270,12 @@ function SpectatorScreen({ state, roomCode, onBack, error }: { state: SpectatorG
       <LobbyHeader label="SPECTATOR · WAITING ROOM" roomCode={roomCode} />
       <div className="lobby-grid">
         <section className="lobby-card roster-card">
-          <div className="card-heading"><span>ACTIVE PLAYERS</span><strong>{state.active_players.length}</strong></div>
-          <PlayerList players={state.active_players} privateView={false} />
+          <div className="card-heading"><span>PLAYERS</span><strong>{state.active_players.length}</strong></div>
+          <PlayerRosterSections
+            activePlayers={state.active_players}
+            inactivePlayers={state.inactive_players ?? []}
+            privateView={false}
+          />
         </section>
         <aside className="lobby-card control-card">
           <div className="card-heading"><span>YOUR STATUS</span><strong>SPECTATOR</strong></div>
@@ -2112,7 +2296,7 @@ function SpectatorScreen({ state, roomCode, onBack, error }: { state: SpectatorG
 
 
 function DayVotePlayerPanel({ state, roomCode }: { state: PlayerGameState; roomCode: string | null }) {
-  const [targetId, setTargetId] = useState('')
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [submitted, setSubmitted] = useState(false)
   const [voteError, setVoteError] = useState<string | null>(null)
   const [voteBusy, setVoteBusy] = useState(false)
@@ -2126,24 +2310,36 @@ function DayVotePlayerPanel({ state, roomCode }: { state: PlayerGameState; roomC
         ? state.day_vote.tie_break_candidate_ids
         : []
 
-  const candidates = state.players.filter((player) => candidateIds.includes(player.player_id) && player.alive && player.in_game)
+  const candidates = state.players.filter((player) =>
+    candidateIds.includes(player.player_id) && player.alive && player.in_game
+  )
   const reconnectToken = roomCode ? localStorage.getItem(`mafiamadness:player:${roomCode}`) : null
 
   useEffect(() => {
-    setTargetId('')
-    setSubmitted(false)
+    const ownLiveVote = state.day_vote.live_votes?.find((vote) => vote.voter_id === state.me.player_id)
+    setSelectedIds(ownLiveVote?.target_ids ?? [])
+    setSubmitted(Boolean(ownLiveVote))
     setVoteError(null)
-  }, [stage, state.round_number])
+  }, [stage, state.round_number, state.day_vote.live_votes, state.me.player_id])
+
+  function toggleTarget(playerId: string) {
+    setSelectedIds((current) =>
+      current.includes(playerId)
+        ? current.filter((id) => id !== playerId)
+        : [...current, playerId],
+    )
+    setSubmitted(false)
+  }
 
   async function castVote() {
-    if (!roomCode || !reconnectToken || !stage || !targetId) return
+    if (!roomCode || !reconnectToken || !stage || selectedIds.length === 0) return
     setVoteError(null)
     setVoteBusy(true)
     try {
-      await submitDayVote(roomCode, reconnectToken, stage, targetId)
+      await submitDayVote(roomCode, reconnectToken, stage, selectedIds)
       setSubmitted(true)
     } catch (caught) {
-      setVoteError(caught instanceof Error ? caught.message : 'Unable to submit vote.')
+      setVoteError(caught instanceof Error ? caught.message : 'Unable to submit votes.')
     } finally {
       setVoteBusy(false)
     }
@@ -2179,20 +2375,27 @@ function DayVotePlayerPanel({ state, roomCode }: { state: PlayerGameState; roomC
         <span>DAY VOTE</span>
         <strong>{stage.replace('_', ' ')}</strong>
       </div>
-      <div className="action-description">Choose one candidate. You can change your vote before the stage is resolved.</div>
-      <label className="action-label">Target
-        <select value={targetId} onChange={(event) => { setTargetId(event.target.value); setSubmitted(false) }}>
-          <option value="">Choose a player</option>
-          {candidates.map((player) => (
-            <option key={player.player_id} value={player.player_id}>{player.display_name}</option>
-          ))}
-        </select>
-      </label>
-      <button className="primary-button full" disabled={voteBusy || !targetId} onClick={() => void castVote()}>
-        {voteBusy ? 'Submitting…' : submitted ? 'Change Vote' : 'Submit Vote'}
+      <div className="action-description">Select everyone you want to vote for, including yourself. You can change your selections before the stage is resolved.</div>
+      <div className="vote-checkbox-list">
+        {candidates.map((player) => (
+          <label className="vote-checkbox-row" key={player.player_id}>
+            <input
+              type="checkbox"
+              checked={selectedIds.includes(player.player_id)}
+              onChange={() => toggleTarget(player.player_id)}
+              disabled={voteBusy}
+            />
+            <span>{player.display_name}</span>
+            {player.player_id === state.me.player_id && <em>YOU</em>}
+          </label>
+        ))}
+      </div>
+      <button className="primary-button full" disabled={voteBusy || selectedIds.length === 0} onClick={() => void castVote()}>
+        {voteBusy ? 'Submitting…' : submitted ? 'Change Votes' : 'Submit Votes'}
       </button>
-      {submitted && <div className="action-success">Vote submitted. The God controls when this stage is resolved.</div>}
+      {submitted && <div className="action-success">Your votes are live and visible to everyone.</div>}
       {voteError && <div className="error-box">{voteError}</div>}
+      <LiveVotePanel liveVotes={state.day_vote.live_votes ?? []} players={state.players} />
     </div>
   )
 }
@@ -2205,7 +2408,11 @@ function PlayerLobby({ state, roomCode, error, onBack }: { state: PlayerGameStat
       <div className="lobby-grid">
         <section className="lobby-card roster-card">
           <div className="card-heading"><span>PLAYERS</span><strong>{state?.player_count ?? 0} / {state?.max_players ?? '—'}</strong></div>
-          <PlayerList players={state?.players ?? []} privateView={false} />
+          <PlayerRosterSections
+            activePlayers={state?.players.filter((player) => player.alive && player.in_game) ?? []}
+            inactivePlayers={state?.inactive_players ?? []}
+            privateView={false}
+          />
         </section>
         <aside className="lobby-card control-card">
           <div className="card-heading"><span>YOUR STATUS</span></div>

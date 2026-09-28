@@ -12,7 +12,7 @@ export type GamePhase =
 
 export type GameStatus = GamePhase
 export type VoteStage = 'TOP_GROUP' | 'FINAL' | 'TIE_BREAK'
-export type ParticipantType = 'PLAYER' | 'DEMIGOD' | 'SPECTATOR'
+export type ParticipantType = 'PLAYER' | 'DEMIGOD' | 'SPECTATOR' | 'BANNED'
 export type ActiveParticipantType = Exclude<ParticipantType, 'SPECTATOR'>
 
 export type ResolutionOutcome = 'SUCCESS' | 'NO_EFFECT' | 'BLOCKED' | 'INVALID'
@@ -37,6 +37,7 @@ export interface DayVoteState {
   final_candidate_ids: string[]
   tie_break_candidate_ids: string[]
   survivor_replacement_used: boolean
+  live_votes: Array<{ voter_id: string; target_ids: string[] }>
 }
 
 export interface CreateGameResponse {
@@ -124,6 +125,7 @@ export interface SpectatorGameState {
   participant_type: 'SPECTATOR'
   spectators: PublicPlayerState[]
   active_players: PublicPlayerState[]
+  inactive_players: PublicPlayerState[]
   morning_announcement: JsonObject | null
   day_interruption: DayInterruptionState
   night_resolved: boolean
@@ -144,6 +146,7 @@ export interface PlayerGameState {
   max_players: number
   player_count: number
   players: PublicPlayerState[]
+  inactive_players: PublicPlayerState[]
   me: PrivatePlayerState
   day_vote: DayVoteState
   morning_announcement: JsonObject | null
@@ -167,6 +170,8 @@ export interface GodGameState {
   god_player_id: string | null
   player_count: number
   players: PrivatePlayerState[]
+  replacement_available: boolean
+  inactive_players: PublicPlayerState[]
   day_vote: DayVoteState
   morning_announcement: JsonObject | null
   day_interruption: DayInterruptionState

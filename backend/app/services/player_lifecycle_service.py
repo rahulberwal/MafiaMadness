@@ -14,6 +14,8 @@ from app.models.game_player import GamePlayer
 from app.models.vote import GameVote
 from app.models.mafia_vote import MafiaVote
 from app.models.action import GameAction, ActionStatus
+from app.models.player_session import PlayerSession
+from app.models.event_types import PLAYER_BANNED
 
 
 class PlayerLifecycleServiceError(Exception):
@@ -62,12 +64,24 @@ class PlayerLifecycleService:
         state: RuntimeGameState,
         player_id: str,
     ) -> PlayerLeaveResponse:
-        """
-        Explicitly remove one player from the active game.
+        """Explicitly remove a player by their own leave request."""
+        return self._remove_player(state=state, player_id=player_id, banned=False)
 
-        The player's identity remains in runtime and persistence history.
-        Removal is not recorded as death and does not create death_info.
-        """
+    def ban_player(
+        self,
+        state: RuntimeGameState,
+        player_id: str,
+    ) -> PlayerLeaveResponse:
+        """Ban a player at God's request without treating it as a death."""
+        return self._remove_player(state=state, player_id=player_id, banned=True)
+
+    def _remove_player(
+        self,
+        state: RuntimeGameState,
+        player_id: str,
+        banned: bool,
+    ) -> PlayerLeaveResponse:
+        """Apply the shared removal mechanics for leave or God ban."""
 
         player = state.players.get(player_id)
 
@@ -102,12 +116,24 @@ class PlayerLifecycleService:
             player_id=player_id,
         )
 
+        # A God removal is a ban, not an ordinary player leave/death. Keep the
+        # historical row and seat, but make the participant permanently
+        # ineligible for game participation and reconnect.
+        if banned:
+            player.participant_type = "BANNED"
+            player.connection_state = "BANNED"
+            persisted_player.participant_type = "BANNED"
+            persisted_player.connection_state = "BANNED"
         persisted_player.in_game = False
         persisted_player.alive = False
         persisted_player.left_at = left_at
 
         # Remove the player from any in-memory voting candidates as well.
         vote_state = state.day_vote_state
+        vote_state.live_votes = tuple(
+            vote for vote in vote_state.live_votes
+            if vote.get("voter_id") != player_id and player_id not in (vote.get("target_ids") or ())
+        )
         vote_state.top_group_ids = tuple(pid for pid in vote_state.top_group_ids if pid != player_id)
         vote_state.final_candidate_ids = tuple(pid for pid in vote_state.final_candidate_ids if pid != player_id)
         vote_state.tie_break_candidate_ids = tuple(pid for pid in vote_state.tie_break_candidate_ids if pid != player_id)
@@ -129,6 +155,24 @@ class PlayerLifecycleService:
             (MafiaVote.voter_id == player_id) | (MafiaVote.target_id == player_id),
         ).delete(synchronize_session=False)
 
+        if banned:
+            # Keep only the most recently banned player as the default
+            # replacement source for the God's late-join promotion workflow.
+            state.metadata["last_banned_player_id"] = player_id
+
+            # Invalidate every reconnect token belonging to the banned player.
+            # The token remains historically associated with the player, but
+            # can no longer establish a connection.
+            self.session.query(PlayerSession).filter(
+                PlayerSession.game_player_id == player_id,
+            ).update(
+                {
+                    PlayerSession.connected: False,
+                    PlayerSession.reconnect_deadline: None,
+                },
+                synchronize_session=False,
+            )
+
         pending_actions = self.session.query(GameAction).filter(
             GameAction.game_id == state.game_id,
             GameAction.actor_id == player_id,
@@ -141,10 +185,16 @@ class PlayerLifecycleService:
                 "message": "Action cancelled because the player was removed by the God.",
             }
 
-        self.persistence.record_player_left(
-            state=state,
-            player_id=player_id,
-        )
+        if banned:
+            self.persistence.record_player_banned(
+                state=state,
+                player_id=player_id,
+            )
+        else:
+            self.persistence.record_player_left(
+                state=state,
+                player_id=player_id,
+            )
 
         return PlayerLeaveResponse(
             game_id=state.game_id,
